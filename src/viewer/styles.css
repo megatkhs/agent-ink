@@ -225,6 +225,18 @@ body {
   color: var(--text);
 }
 
+.switcher-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.switcher-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
 .bg-switcher {
   display: inline-flex;
   align-items: center;
@@ -471,7 +483,7 @@ body {
   line-height: 1.5;
 }
 
-/* Stage */
+/* Stage (Desk) */
 .stage {
   position: relative;
   flex: 1;
@@ -482,29 +494,28 @@ body {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  background-color: #1c202b;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
-.stage.bg-checker {
-  background-color: #eceef2;
-  background-image:
-    linear-gradient(45deg, #cfd4dc 25%, transparent 25%),
-    linear-gradient(-45deg, #cfd4dc 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #cfd4dc 75%),
-    linear-gradient(-45deg, transparent 75%, #cfd4dc 75%);
-  background-size: 24px 24px;
-  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+.stage.tool-pen,
+.stage.tool-marker,
+.stage.tool-box,
+.stage.tool-pin {
+  cursor: crosshair;
 }
 
-.stage.bg-white {
-  background: #ffffff;
+.stage.tool-eraser {
+  cursor: cell;
 }
 
-.stage.bg-cream {
-  background: #f7f1e3;
+.stage.tool-view {
+  cursor: grab;
 }
 
-.stage.bg-dark {
-  background: #14171f;
+.stage.tool-view:active {
+  cursor: grabbing;
 }
 
 .stage-view {
@@ -528,6 +539,106 @@ body {
   will-change: transform;
 }
 
+/* Proof Sheet */
+.proof-sheet {
+  border-radius: 3px;
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.48),
+    0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+.proof-sheet.paper-white {
+  background: #faf9f5;
+  border: 1px solid #d8d4c8;
+  --crop-color: #9a9486;
+  --proof-header-color: #7a756a;
+}
+
+.proof-sheet.paper-cream {
+  background: #f6efe0;
+  border: 1px solid #d7ccb4;
+  --crop-color: #968a73;
+  --proof-header-color: #786e5b;
+}
+
+.proof-sheet.paper-dark {
+  background: #181c26;
+  border: 1px solid #31384a;
+  --crop-color: #636d85;
+  --proof-header-color: #8c96ad;
+}
+
+.proof-overlay-board {
+  background: transparent;
+  pointer-events: none;
+}
+
+.proof-header {
+  position: absolute;
+  font-family: 'DejaVu Sans', 'Liberation Sans', sans-serif;
+  font-weight: 600;
+  color: var(--proof-header-color, #7a756a);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.proof-crop-marks {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--crop-color, #9a9486) 45%, transparent);
+}
+
+.proof-crop-marks::before,
+.proof-crop-marks::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  pointer-events: none;
+  background:
+    /* top-left */
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) -14px 13px / 24px 1.5px no-repeat,
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) 13px -14px / 1.5px 24px no-repeat,
+    /* top-right */
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) calc(100% + 14px) 13px / 24px 1.5px no-repeat,
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) calc(100% - 13px) -14px / 1.5px 24px no-repeat,
+    /* bottom-left */
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) -14px calc(100% - 13px) / 24px 1.5px no-repeat,
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) 13px calc(100% + 14px) / 1.5px 24px no-repeat,
+    /* bottom-right */
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) calc(100% + 14px) calc(100% - 13px) / 24px 1.5px no-repeat,
+    linear-gradient(var(--crop-color, #9a9486), var(--crop-color, #9a9486)) calc(100% - 13px) calc(100% + 14px) / 1.5px 24px no-repeat;
+}
+
+.design-frame {
+  position: absolute;
+  overflow: hidden;
+}
+
+.design-frame.design-bg-checker {
+  background-color: #eceef2;
+  background-image:
+    linear-gradient(45deg, #cfd4dc 25%, transparent 25%),
+    linear-gradient(-45deg, #cfd4dc 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #cfd4dc 75%),
+    linear-gradient(-45deg, transparent 75%, #cfd4dc 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+}
+
+.design-frame.design-bg-white {
+  background: #ffffff;
+}
+
+.design-frame.design-bg-cream {
+  background: #f7f1e3;
+}
+
+.design-frame.design-bg-dark {
+  background: #14171f;
+}
+
 .svg-host {
   position: relative;
   width: 100%;
@@ -538,7 +649,7 @@ body {
   display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .annotation-overlay {
@@ -737,6 +848,14 @@ body {
 .tool-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.tool-btn-sub {
+  color: var(--text-muted);
+}
+
+.tool-btn-danger {
+  color: #fca5a5;
 }
 
 .color-dot {

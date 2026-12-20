@@ -1,6 +1,14 @@
 import { XMLParser } from 'fast-xml-parser';
-import { buildAnnotationOverlayGroup } from '../shared/annotation-svg.ts';
-import type { AnnotationItem, LayerInfo, SvgInspectResult, ViewBox } from '../shared/types.ts';
+import { buildAnnotationOverlayGroup, escapeXml } from '../shared/annotation-svg.ts';
+import { computeProofSheetLayout, PAPER_THEMES } from '../shared/proof-sheet.ts';
+import type {
+  AnnotationItem,
+  BackgroundMode,
+  LayerInfo,
+  PaperTheme,
+  SvgInspectResult,
+  ViewBox,
+} from '../shared/types.ts';
 
 type OrderedNode = Record<string, unknown> & {
   ':@'?: Record<string, string | number | boolean>;
@@ -268,4 +276,120 @@ export function composeAnnotatedSvg(
     throw new Error('SVG 内に閉じタグ </svg> が見つかりません。');
   }
   return `${withVisibility.slice(0, closeIndex)}\n  ${overlay}\n${withVisibility.slice(closeIndex)}`;
+}
+
+export interface ProofSheetComposeOptions {
+  designId: string;
+  background?: BackgroundMode;
+  paperTheme?: PaperTheme;
+  proofMargin?: number;
+  visibilityOverrides?: Record<string, boolean>;
+}
+
+function stripXmlProlog(svgText: string): string {
+  return svgText
+    .replace(/^\uFEFF/, '')
+    .replace(/<\?xml[\s\S]*?\?>\s*/i, '')
+    .replace(/<!DOCTYPE[\s\S]*?>\s*/i, '')
+    .trim();
+}
+
+function prepareNestedSvg(svgText: string, viewBox: ViewBox): string {
+  const stripped = stripXmlProlog(svgText);
+  return stripped.replace(/<svg\b[^>]*>/i, (openTag) => {
+    const cleaned = openTag
+      .replace(/\s(?:x|y|width|height|viewBox|overflow)=(["'])[\s\S]*?\1/gi, '')
+      .replace(/\/?>$/, '');
+    return `${cleaned} x="${viewBox.x}" y="${viewBox.y}" width="${viewBox.width}" height="${viewBox.height}" viewBox="${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}" overflow="hidden">`;
+  });
+}
+
+function buildCropMarks(vb: ViewBox, stroke: string): string {
+  const gap = 10;
+  const len = 24;
+  const x0 = vb.x;
+  const y0 = vb.y;
+  const x1 = vb.x + vb.width;
+  const y1 = vb.y + vb.height;
+  return [
+    `<g id="agent-ink-proof-crop-marks" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="square">`,
+    // top-left
+    `<path d="M ${x0 - gap - len} ${y0} H ${x0 - gap} M ${x0} ${y0 - gap - len} V ${y0 - gap}" />`,
+    // top-right
+    `<path d="M ${x1 + gap} ${y0} H ${x1 + gap + len} M ${x1} ${y0 - gap - len} V ${y0 - gap}" />`,
+    // bottom-left
+    `<path d="M ${x0 - gap - len} ${y1} H ${x0 - gap} M ${x0} ${y1 + gap} V ${y1 + gap + len}" />`,
+    // bottom-right
+    `<path d="M ${x1 + gap} ${y1} H ${x1 + gap + len} M ${x1} ${y1 + gap} V ${y1 + gap + len}" />`,
+    `<rect x="${x0}" y="${y0}" width="${vb.width}" height="${vb.height}" stroke-opacity="0.35" stroke-width="1" />`,
+    '</g>',
+  ].join('\n  ');
+}
+
+export function composeProofSheetSvg(
+  svgText: string,
+  annotations: AnnotationItem[],
+  designViewBox: ViewBox,
+  options: ProofSheetComposeOptions,
+): string {
+  const layout = computeProofSheetLayout(designViewBox, options.proofMargin);
+  const { margin, sheetViewBox: sheet } = layout;
+  const paperTheme = options.paperTheme ?? 'white';
+  const paper = PAPER_THEMES[paperTheme] ?? PAPER_THEMES.white;
+  const background = options.background ?? 'dark';
+
+  const withVisibility = applyLayerVisibility(svgText, options.visibilityOverrides);
+  const nestedSvg = prepareNestedSvg(withVisibility, designViewBox);
+
+  const designBgFill =
+    background === 'checker'
+      ? 'url(#agent-ink-proof-checker)'
+      : background === 'white'
+        ? '#ffffff'
+        : background === 'cream'
+          ? '#f7f1e3'
+          : '#14171f';
+
+  const headerFontSize = Math.max(12, Math.min(20, Math.round(margin * 0.14)));
+  const headerY = designViewBox.y - Math.max(24, Math.round(margin * 0.28));
+  const headerLine =
+    margin >= 36
+      ? `<text id="agent-ink-proof-header" x="${designViewBox.x}" y="${headerY}" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="${headerFontSize}" font-weight="600" fill="${paper.headerText}" letter-spacing="0.4">agent-ink proof · ${escapeXml(options.designId)} · ${Math.round(designViewBox.width)}×${Math.round(designViewBox.height)}</text>`
+      : '';
+
+  const defsBlock =
+    background === 'checker'
+      ? [
+          '<defs>',
+          '  <pattern id="agent-ink-proof-checker" width="24" height="24" patternUnits="userSpaceOnUse">',
+          '    <rect width="24" height="24" fill="#eceef2" />',
+          '    <rect width="12" height="12" fill="#cfd4dc" />',
+          '    <rect x="12" y="12" width="12" height="12" fill="#cfd4dc" />',
+          '  </pattern>',
+          '</defs>',
+        ].join('\n  ')
+      : '';
+
+  const overlay = buildAnnotationOverlayGroup(annotations, designViewBox);
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg"`,
+    `     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"`,
+    `     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"`,
+    `     viewBox="${sheet.x} ${sheet.y} ${sheet.width} ${sheet.height}"`,
+    `     width="${sheet.width}"`,
+    `     height="${sheet.height}">`,
+    defsBlock ? `  ${defsBlock}` : '',
+    `  <rect id="agent-ink-proof-paper" x="${sheet.x}" y="${sheet.y}" width="${sheet.width}" height="${sheet.height}" fill="${paper.paperBg}" />`,
+    headerLine ? `  ${headerLine}` : '',
+    `  <rect id="agent-ink-proof-design-bg" x="${designViewBox.x}" y="${designViewBox.y}" width="${designViewBox.width}" height="${designViewBox.height}" fill="${designBgFill}" />`,
+    `  ${buildCropMarks(designViewBox, paper.cropMark)}`,
+    `  ${nestedSvg}`,
+    `  ${overlay}`,
+    '</svg>',
+    '',
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
 }

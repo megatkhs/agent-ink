@@ -14,6 +14,14 @@ export interface BBox {
 
 export type BackgroundMode = 'checker' | 'white' | 'cream' | 'dark';
 
+export type PaperTheme = 'white' | 'cream' | 'dark';
+
+export interface ProofSheetLayout {
+  designViewBox: ViewBox;
+  margin: number;
+  sheetViewBox: ViewBox;
+}
+
 export interface LayerInfo {
   id: string;
   label: string;
@@ -83,6 +91,8 @@ interface AnnotationBase {
 export interface StrokeAnnotation extends AnnotationBase {
   kind: 'stroke';
   strokeWidth: number;
+  penStyle?: 'pen' | 'marker';
+  showBadge?: boolean;
   /** [x, y, pressure] in viewBox coordinates */
   points: Array<[number, number, number]>;
 }
@@ -105,6 +115,8 @@ export interface AnnotationPayload {
   sourcePath: string;
   exportedAt: string;
   background: BackgroundMode;
+  paperTheme?: PaperTheme;
+  proofMargin?: number;
   viewBox: ViewBox;
   layers: LayerInfo[];
   annotations: AnnotationItem[];

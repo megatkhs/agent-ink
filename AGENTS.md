@@ -29,13 +29,13 @@
    ```
 4. **不要な一時ファイルの掃除**: 確認用の `exports/check*.png` はコミットしない（`.gitignore` 対象）。
 
-## 3. 赤入れフィードバックの読み方
+## 3. 赤入れフィードバック（校正紙）の読み方
 
 人間が Web ビューアで赤入れを書き出すと、以下に最新出力が保存される:
 
-- `annotations/<design-id>/latest.png` — 元デザイン＋赤入れの合成画像（最初にこれを目視確認する）
-- `annotations/<design-id>/latest.md` — 人間と AI 双方に読みやすい構造化サマリー
-- `annotations/<design-id>/latest.json` — `viewBox` 基準の厳密座標・重なるレイヤー ID / ラベル・要素 ID・色・メモ
+- `annotations/<design-id>/latest.png` — **余白付き校正紙＋赤ペン手書きの合成画像**（最初にこれを必ず目視確認する。デザイン外の余白に書かれた手書き文字・矢印もここに入っている）
+- `annotations/<design-id>/latest.md` — 余白コメントの有無・色別/レイヤー別サマリー・構造化一覧
+- `annotations/<design-id>/latest.json` — `viewBox` 基準の厳密座標（余白は負値や `width`/`height` 超過）・重なるレイヤー ID / ラベル・要素 ID・色・紙テーマ・余白サイズ
 
 ### 色コードの意味
 

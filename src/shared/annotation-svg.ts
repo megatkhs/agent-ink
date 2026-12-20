@@ -1,3 +1,4 @@
+import { classifyMarginRegions, PAPER_THEMES } from './proof-sheet.ts';
 import {
   ANNOTATION_COLORS,
   type AnnotationItem,
@@ -62,6 +63,13 @@ function renderNumberBadge(cx: number, cy: number, number: number, hex: string, 
   ].join('');
 }
 
+export function getStrokeRenderWidth(strokeWidth: number, penStyle: 'pen' | 'marker', unit: number): number {
+  if (penStyle === 'marker') {
+    return Math.max(8, (strokeWidth || 5) * 3.2) * unit;
+  }
+  return Math.max(1.5, strokeWidth || 4) * unit;
+}
+
 function renderAnnotationItem(item: AnnotationItem, unit: number): string {
   const colorMeta = ANNOTATION_COLORS[item.color] ?? ANNOTATION_COLORS.red;
   const hex = colorMeta.hex;
@@ -72,17 +80,27 @@ function renderAnnotationItem(item: AnnotationItem, unit: number): string {
     if (!d) {
       return '';
     }
-    const baseWidth = Math.max(1.5, item.strokeWidth || 4) * unit;
-    const first = item.points[0];
-    const badgeX = first[0] - 10 * unit;
-    const badgeY = first[1] - 10 * unit;
-    return [
-      `<g data-annotation-id="${idAttr}" data-kind="stroke">`,
-      `<path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.92" stroke-width="${fmt(baseWidth + 3.2 * unit)}" stroke-linecap="round" stroke-linejoin="round" />`,
-      `<path d="${d}" fill="none" stroke="${hex}" stroke-width="${fmt(baseWidth)}" stroke-linecap="round" stroke-linejoin="round" />`,
-      renderNumberBadge(badgeX, badgeY, item.number, hex, unit),
-      `</g>`,
-    ].join('');
+    const penStyle = item.penStyle ?? 'pen';
+    const width = getStrokeRenderWidth(item.strokeWidth, penStyle, unit);
+    const parts = [`<g data-annotation-id="${idAttr}" data-kind="stroke" data-pen-style="${penStyle}">`];
+
+    if (penStyle === 'marker') {
+      parts.push(
+        `<path d="${d}" fill="none" stroke="${hex}" stroke-opacity="0.34" stroke-width="${fmt(width)}" stroke-linecap="round" stroke-linejoin="round" />`,
+      );
+    } else {
+      parts.push(
+        `<path d="${d}" fill="none" stroke="${hex}" stroke-width="${fmt(width)}" stroke-linecap="round" stroke-linejoin="round" />`,
+      );
+    }
+
+    if (item.showBadge) {
+      const first = item.points[0];
+      parts.push(renderNumberBadge(first[0] - 10 * unit, first[1] - 10 * unit, item.number, hex, unit));
+    }
+
+    parts.push('</g>');
+    return parts.join('');
   }
 
   if (item.kind === 'box') {
@@ -122,10 +140,10 @@ export function buildAnnotationOverlayGroup(annotations: AnnotationItem[], viewB
   return `<g id="agent-ink-annotations-overlay" data-agent-ink="annotations">\n  ${inner}\n</g>`;
 }
 
-function kindLabel(kind: AnnotationItem['kind']): string {
-  switch (kind) {
+function kindLabel(item: AnnotationItem): string {
+  switch (item.kind) {
     case 'stroke':
-      return '手書きストローク';
+      return item.penStyle === 'marker' ? 'マーカー' : '手書きストローク';
     case 'box':
       return '枠囲み';
     case 'pin':
@@ -140,24 +158,72 @@ export function generateAnnotationMarkdown(
   const lines: string[] = [];
   const { viewBox } = payload;
 
+  const marginRegionsSet = new Set<string>();
+  const colorCounts = new Map<string, number>();
+  const layerCounts = new Map<string, { label: string; count: number }>();
+
+  for (const item of payload.annotations) {
+    colorCounts.set(item.color, (colorCounts.get(item.color) ?? 0) + 1);
+    for (const r of classifyMarginRegions(item.bbox, viewBox)) {
+      marginRegionsSet.add(r);
+    }
+    for (const l of item.overlappingLayers) {
+      const prev = layerCounts.get(l.id);
+      layerCounts.set(l.id, { label: l.label, count: (prev?.count ?? 0) + 1 });
+    }
+  }
+
   lines.push(`# 赤入れレビュー: ${payload.designId}`);
   lines.push('');
+
+  if (marginRegionsSet.size > 0) {
+    lines.push(
+      `> **余白に手書きコメントあり（${Array.from(marginRegionsSet).join('・')}）** — 校正紙 PNG（\`${artifacts.pngPath}\`）を目視して手書き文字・矢印の指示を確認してください。`,
+    );
+    lines.push('');
+  }
+
   lines.push('## メタ情報');
   lines.push(`- 出力日時: \`${payload.exportedAt}\``);
   lines.push(`- 正本 SVG: \`${payload.sourcePath}\``);
-  lines.push(`- 合成 PNG: \`${artifacts.pngPath}\``);
+  lines.push(`- 校正紙 / 合成 PNG: \`${artifacts.pngPath}\``);
   lines.push(`- 構造化 JSON: \`${artifacts.jsonPath}\``);
   lines.push(`- Markdown: \`${artifacts.mdPath}\``);
   lines.push(
-    `- viewBox: \`${fmtCoord(viewBox.x)} ${fmtCoord(viewBox.y)} ${fmtCoord(viewBox.width)} ${fmtCoord(viewBox.height)}\``,
+    `- デザイン viewBox: \`${fmtCoord(viewBox.x)} ${fmtCoord(viewBox.y)} ${fmtCoord(viewBox.width)} ${fmtCoord(viewBox.height)}\``,
   );
   lines.push(`- 背景モード: \`${payload.background}\``);
+  if (payload.paperTheme) {
+    const paperMeta = PAPER_THEMES[payload.paperTheme];
+    lines.push(`- 校正紙テーマ: ${paperMeta.label} (\`${payload.paperTheme}\`)`);
+  }
+  if (typeof payload.proofMargin === 'number') {
+    lines.push(`- 校正紙余白: \`${payload.proofMargin}\` px`);
+  }
   lines.push(`- 注釈件数: ${payload.annotations.length} 件`);
   lines.push('');
 
   if (payload.summaryNote.trim().length > 0) {
     lines.push('## 全体メモ');
     lines.push(payload.summaryNote.trim());
+    lines.push('');
+  }
+
+  if (payload.annotations.length > 0) {
+    lines.push('## 手書き赤入れサマリー');
+    lines.push('| 色 | 意味 | 件数 |');
+    lines.push('| --- | --- | ---: |');
+    for (const [colorId, count] of colorCounts.entries()) {
+      const meta = ANNOTATION_COLORS[colorId as keyof typeof ANNOTATION_COLORS] ?? ANNOTATION_COLORS.red;
+      lines.push(`| ${meta.label} (\`${colorId}\`) | ${meta.meaning} | ${count} |`);
+    }
+    if (layerCounts.size > 0) {
+      lines.push('');
+      lines.push('### 重なりのあったレイヤー');
+      for (const [id, info] of layerCounts.entries()) {
+        lines.push(`- \`${id}\` (${info.label}): ${info.count} 件`);
+      }
+    }
     lines.push('');
   }
 
@@ -178,9 +244,17 @@ export function generateAnnotationMarkdown(
   if (payload.annotations.length === 0) {
     lines.push('赤入れ注釈はありません。');
   } else {
-    for (const item of payload.annotations) {
+    const detailed = payload.annotations.filter(
+      (item) => item.kind !== 'stroke' || item.note.trim().length > 0,
+    );
+    const plainStrokes = payload.annotations.filter(
+      (item) => item.kind === 'stroke' && item.note.trim().length === 0,
+    );
+
+    for (const item of detailed) {
       const color = ANNOTATION_COLORS[item.color] ?? ANNOTATION_COLORS.red;
-      lines.push(`### #${item.number} [${color.label} / ${color.meaning}] ${kindLabel(item.kind)}`);
+      const regions = classifyMarginRegions(item.bbox, viewBox);
+      lines.push(`### #${item.number} [${color.label} / ${color.meaning}] ${kindLabel(item)}`);
       if (item.kind === 'pin') {
         lines.push(`- 座標 (viewBox): \`(${fmtCoord(item.x)}, ${fmtCoord(item.y)})\``);
       } else {
@@ -188,6 +262,9 @@ export function generateAnnotationMarkdown(
         lines.push(
           `- 範囲 bbox (viewBox): \`x=${fmtCoord(b.x)}, y=${fmtCoord(b.y)}, w=${fmtCoord(b.width)}, h=${fmtCoord(b.height)}\``,
         );
+      }
+      if (regions.length > 0) {
+        lines.push(`- 領域: ${regions.join('・')}`);
       }
       if (item.kind === 'stroke') {
         lines.push(`- ストローク点数: ${item.points.length} 点 (太さ ${item.strokeWidth})`);
@@ -203,6 +280,24 @@ export function generateAnnotationMarkdown(
           : 'なし';
       lines.push(`- 重なる要素 ID: ${elemText}`);
       lines.push(`- メモ: ${item.note.trim().length > 0 ? item.note.trim() : '(未記入)'}`);
+      lines.push('');
+    }
+
+    if (plainStrokes.length > 0) {
+      lines.push('### 手書きストローク（メモなし・画像は校正紙 PNG を参照）');
+      for (const item of plainStrokes) {
+        const color = ANNOTATION_COLORS[item.color] ?? ANNOTATION_COLORS.red;
+        const b = item.bbox;
+        const regions = classifyMarginRegions(b, viewBox);
+        const regionText = regions.length > 0 ? ` [${regions.join('・')}]` : '';
+        const layerText =
+          item.overlappingLayers.length > 0
+            ? item.overlappingLayers.map((l) => `\`${l.id}\``).join(', ')
+            : '余白のみ';
+        lines.push(
+          `- #${item.number} [${color.label}] ${kindLabel(item)}${regionText}: \`x=${fmtCoord(b.x)}, y=${fmtCoord(b.y)}, w=${fmtCoord(b.width)}, h=${fmtCoord(b.height)}\` / レイヤー: ${layerText}`,
+        );
+      }
       lines.push('');
     }
   }

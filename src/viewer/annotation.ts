@@ -1,4 +1,11 @@
-import { buildAnnotationOverlayInner, escapeXml, getViewBoxUnit, strokePointsToSvgPath } from '../shared/annotation-svg.ts';
+import {
+  buildAnnotationOverlayInner,
+  escapeXml,
+  getStrokeRenderWidth,
+  getViewBoxUnit,
+  strokePointsToSvgPath,
+} from '../shared/annotation-svg.ts';
+import { classifyMarginRegions, doesEraserSegmentHitPoints } from '../shared/proof-sheet.ts';
 import {
   ANNOTATION_COLORS,
   type AnnotationColorId,
@@ -6,6 +13,7 @@ import {
   type BBox,
   type LayerInfo,
   type OverlappingLayerRef,
+  type ProofSheetLayout,
   type ViewBox,
 } from '../shared/types.ts';
 import {
@@ -15,10 +23,11 @@ import {
 } from '../shared/viewport-math.ts';
 import type { ViewportController } from './viewport.ts';
 
-export type AnnotationTool = 'view' | 'pen' | 'box' | 'pin';
+export type AnnotationTool = 'pen' | 'marker' | 'eraser' | 'view' | 'box' | 'pin';
 
 const INKSCAPE_NS = 'http://www.inkscape.org/namespaces/inkscape';
 const DRAWABLE_SELECTOR = 'path, rect, circle, ellipse, polygon, polyline, line, text, image, use';
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 interface TouchPoint {
   x: number;
@@ -48,16 +57,16 @@ function computePointsBBox(points: Array<[number, number, number]>, pad: number)
   };
 }
 
-function getElementBBoxInSvg(
+function getElementBBoxInDesign(
   el: SVGGraphicsElement,
   rootSvg: SVGSVGElement,
-  viewBox: ViewBox,
+  designViewBox: ViewBox,
 ): BBox | null {
-  const rootBoxEl = rootSvg.closest('.artboard') ?? rootSvg;
+  const frameEl = rootSvg.closest('.design-frame') ?? rootSvg;
   return elementRectToViewBoxBBox(
     el.getBoundingClientRect(),
-    rootBoxEl.getBoundingClientRect(),
-    viewBox,
+    frameEl.getBoundingClientRect(),
+    designViewBox,
   );
 }
 
@@ -70,6 +79,10 @@ function isLayerVisibleInDom(layerEl: SVGGElement): boolean {
   return computed.display !== 'none' && computed.visibility !== 'hidden';
 }
 
+function getOverlayLayer(overlay: SVGSVGElement, name: 'committed' | 'draft'): SVGGElement | null {
+  return overlay.querySelector(`g[data-layer="${name}"]`);
+}
+
 export class AnnotationController {
   private readonly stage: HTMLElement;
   private readonly viewport: ViewportController;
@@ -77,7 +90,7 @@ export class AnnotationController {
   private readonly getActiveOverlay: () => SVGSVGElement;
   private readonly getActiveContainer: (clientX?: number, clientY?: number) => HTMLElement;
   private readonly getActiveSourceSvg: () => SVGSVGElement | null;
-  private readonly getViewBox: () => ViewBox;
+  private readonly getSheetLayout: () => ProofSheetLayout;
   private readonly getLayers: () => LayerInfo[];
   private readonly onChange: (items: AnnotationItem[]) => void;
 
@@ -85,10 +98,10 @@ export class AnnotationController {
   private undoStack: AnnotationItem[][] = [];
   private redoStack: AnnotationItem[][] = [];
 
-  private tool: AnnotationTool = 'view';
+  private tool: AnnotationTool = 'pen';
   private lastDrawTool: Exclude<AnnotationTool, 'view'> = 'pen';
   private color: AnnotationColorId = 'red';
-  private strokeWidth = 5;
+  private strokeWidth = 4;
   private pencilOnly = true;
   private spacePanning = false;
   private nextNumber = 1;
@@ -106,6 +119,13 @@ export class AnnotationController {
   private draftPoints: Array<[number, number, number]> = [];
   private draftBoxStart: { x: number; y: number } | null = null;
   private draftBoxCurrent: { x: number; y: number } | null = null;
+  private draftPathEls: SVGPathElement[] = [];
+  private draftBoxEls: SVGRectElement[] = [];
+
+  // Eraser drag state (1 drag = 1 undo snapshot)
+  private eraserLastPoint: { x: number; y: number } | null = null;
+  private eraserUndoPushed = false;
+  private eraserDidDelete = false;
 
   constructor(options: {
     stage: HTMLElement;
@@ -114,7 +134,7 @@ export class AnnotationController {
     getActiveOverlay: () => SVGSVGElement;
     getActiveContainer: (clientX?: number, clientY?: number) => HTMLElement;
     getActiveSourceSvg: () => SVGSVGElement | null;
-    getViewBox: () => ViewBox;
+    getSheetLayout: () => ProofSheetLayout;
     getLayers: () => LayerInfo[];
     onChange: (items: AnnotationItem[]) => void;
   }) {
@@ -124,7 +144,7 @@ export class AnnotationController {
     this.getActiveOverlay = options.getActiveOverlay;
     this.getActiveContainer = options.getActiveContainer;
     this.getActiveSourceSvg = options.getActiveSourceSvg;
-    this.getViewBox = options.getViewBox;
+    this.getSheetLayout = options.getSheetLayout;
     this.getLayers = options.getLayers;
     this.onChange = options.onChange;
 
@@ -139,9 +159,9 @@ export class AnnotationController {
     this.items = items.map((item) => structuredClone(item));
     this.undoStack = [];
     this.redoStack = [];
-    this.nextNumber =
-      this.items.reduce((max, item) => Math.max(max, item.number), 0) + 1;
-    this.renderOverlays();
+    this.nextNumber = this.items.reduce((max, item) => Math.max(max, item.number), 0) + 1;
+    this.renderCommittedOverlays();
+    this.clearDraftOverlays();
     this.onChange(this.getItems());
   }
 
@@ -182,7 +202,7 @@ export class AnnotationController {
 
   private pushHistory(): void {
     this.undoStack.push(this.items.map((item) => structuredClone(item)));
-    if (this.undoStack.length > 60) {
+    if (this.undoStack.length > 80) {
       this.undoStack.shift();
     }
     this.redoStack = [];
@@ -195,7 +215,7 @@ export class AnnotationController {
     }
     this.redoStack.push(this.items.map((item) => structuredClone(item)));
     this.items = prev;
-    this.renderOverlays();
+    this.renderCommittedOverlays();
     this.onChange(this.getItems());
   }
 
@@ -206,7 +226,7 @@ export class AnnotationController {
     }
     this.undoStack.push(this.items.map((item) => structuredClone(item)));
     this.items = next;
-    this.renderOverlays();
+    this.renderCommittedOverlays();
     this.onChange(this.getItems());
   }
 
@@ -215,8 +235,7 @@ export class AnnotationController {
     if (!target) {
       return;
     }
-    // Note 更新では DOM 再描画（onChange -> renderAnnotationList）を発生させず、
-    // 入力中の textarea のフォーカスと Windows / macOS / iPadOS IME 変換状態を保つ。
+    // Note 更新では DOM 再描画を発生させず、IME 変換状態とフォーカスを維持する。
     target.note = note;
   }
 
@@ -226,7 +245,7 @@ export class AnnotationController {
     }
     this.pushHistory();
     this.items = this.items.filter((item) => item.id !== id);
-    this.renderOverlays();
+    this.renderCommittedOverlays();
     this.onChange(this.getItems());
   }
 
@@ -237,67 +256,128 @@ export class AnnotationController {
     this.pushHistory();
     this.items = [];
     this.nextNumber = 1;
-    this.renderOverlays();
+    this.renderCommittedOverlays();
     this.onChange(this.getItems());
   }
 
-  syncOverlayViewBox(viewBox: ViewBox): void {
-    const vbAttr = `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`;
+  syncOverlayViewBox(sheetViewBox: ViewBox): void {
+    const vbAttr = `${sheetViewBox.x} ${sheetViewBox.y} ${sheetViewBox.width} ${sheetViewBox.height}`;
     for (const overlay of this.getOverlays()) {
       overlay.setAttribute('viewBox', vbAttr);
     }
-    this.renderOverlays();
+    this.renderCommittedOverlays();
+    this.clearDraftOverlays();
   }
 
-  renderOverlays(): void {
-    const viewBox = this.getViewBox();
-    const baseInner = buildAnnotationOverlayInner(this.items, viewBox);
-    const previewInner = this.buildPreviewSvg(viewBox);
-    const content = previewInner ? `${baseInner}\n  ${previewInner}` : baseInner;
+  renderCommittedOverlays(): void {
+    const { designViewBox } = this.getSheetLayout();
+    const content = buildAnnotationOverlayInner(this.items, designViewBox);
     for (const overlay of this.getOverlays()) {
-      overlay.innerHTML = content;
+      const committed = getOverlayLayer(overlay, 'committed');
+      if (committed) {
+        committed.innerHTML = content;
+      } else {
+        overlay.innerHTML = content;
+      }
     }
   }
 
-  private buildPreviewSvg(viewBox: ViewBox): string {
-    if (!this.drawingTool) {
-      return '';
+  private clearDraftOverlays(): void {
+    for (const overlay of this.getOverlays()) {
+      const draft = getOverlayLayer(overlay, 'draft');
+      if (draft) {
+        draft.innerHTML = '';
+      }
     }
-    const unit = getViewBoxUnit(viewBox);
+    this.draftPathEls = [];
+    this.draftBoxEls = [];
+  }
+
+  private initDraftStrokePath(penStyle: 'pen' | 'marker'): void {
+    this.clearDraftOverlays();
+    const { designViewBox } = this.getSheetLayout();
+    const unit = getViewBoxUnit(designViewBox);
+    const hex = ANNOTATION_COLORS[this.color].hex;
+    const width = getStrokeRenderWidth(this.strokeWidth, penStyle, unit);
+
+    for (const overlay of this.getOverlays()) {
+      const draft = getOverlayLayer(overlay, 'draft');
+      if (!draft) continue;
+      const pathEl = document.createElementNS(SVG_NS, 'path');
+      pathEl.setAttribute('fill', 'none');
+      pathEl.setAttribute('stroke', hex);
+      pathEl.setAttribute('stroke-width', width.toFixed(1));
+      pathEl.setAttribute('stroke-linecap', 'round');
+      pathEl.setAttribute('stroke-linejoin', 'round');
+      if (penStyle === 'marker') {
+        pathEl.setAttribute('stroke-opacity', '0.34');
+      }
+      draft.appendChild(pathEl);
+      this.draftPathEls.push(pathEl);
+    }
+  }
+
+  private updateDraftStrokePath(): void {
+    const d = strokePointsToSvgPath(this.draftPoints);
+    for (const pathEl of this.draftPathEls) {
+      pathEl.setAttribute('d', d);
+    }
+  }
+
+  private initDraftBox(): void {
+    this.clearDraftOverlays();
+    const { designViewBox } = this.getSheetLayout();
+    const unit = getViewBoxUnit(designViewBox);
     const hex = ANNOTATION_COLORS[this.color].hex;
 
-    if (this.drawingTool === 'pen' && this.draftPoints.length > 0) {
-      const d = strokePointsToSvgPath(this.draftPoints);
-      const w = Math.max(1.5, this.strokeWidth) * unit;
-      return [
-        `<g opacity="0.88">`,
-        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${(w + 3 * unit).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`,
-        `<path d="${d}" fill="none" stroke="${hex}" stroke-width="${w.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`,
-        `</g>`,
-      ].join('');
+    for (const overlay of this.getOverlays()) {
+      const draft = getOverlayLayer(overlay, 'draft');
+      if (!draft) continue;
+      const rectEl = document.createElementNS(SVG_NS, 'rect');
+      rectEl.setAttribute('rx', (4 * unit).toFixed(1));
+      rectEl.setAttribute('fill', hex);
+      rectEl.setAttribute('fill-opacity', '0.14');
+      rectEl.setAttribute('stroke', hex);
+      rectEl.setAttribute('stroke-width', (3 * unit).toFixed(1));
+      rectEl.setAttribute('stroke-dasharray', escapeXml(`${(8 * unit).toFixed(1)} ${(5 * unit).toFixed(1)}`));
+      draft.appendChild(rectEl);
+      this.draftBoxEls.push(rectEl);
     }
+  }
 
-    if (this.drawingTool === 'box' && this.draftBoxStart && this.draftBoxCurrent) {
-      const x = Math.min(this.draftBoxStart.x, this.draftBoxCurrent.x);
-      const y = Math.min(this.draftBoxStart.y, this.draftBoxCurrent.y);
-      const w = Math.abs(this.draftBoxCurrent.x - this.draftBoxStart.x);
-      const h = Math.abs(this.draftBoxCurrent.y - this.draftBoxStart.y);
-      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${(4 * unit).toFixed(1)}" fill="${hex}" fill-opacity="0.16" stroke="${hex}" stroke-width="${(3 * unit).toFixed(1)}" stroke-dasharray="${escapeXml(`${(8 * unit).toFixed(1)} ${(5 * unit).toFixed(1)}`)}" />`;
+  private updateDraftBox(): void {
+    if (!this.draftBoxStart || !this.draftBoxCurrent) {
+      return;
     }
-
-    return '';
+    const x = Math.min(this.draftBoxStart.x, this.draftBoxCurrent.x);
+    const y = Math.min(this.draftBoxStart.y, this.draftBoxCurrent.y);
+    const w = Math.abs(this.draftBoxCurrent.x - this.draftBoxStart.x);
+    const h = Math.abs(this.draftBoxCurrent.y - this.draftBoxStart.y);
+    for (const rectEl of this.draftBoxEls) {
+      rectEl.setAttribute('x', x.toFixed(1));
+      rectEl.setAttribute('y', y.toFixed(1));
+      rectEl.setAttribute('width', w.toFixed(1));
+      rectEl.setAttribute('height', h.toFixed(1));
+    }
   }
 
   private clientToViewBox(clientX: number, clientY: number): { x: number; y: number } | null {
     const overlay = this.getActiveOverlay();
     const boxEl = overlay.parentElement ?? overlay;
-    return clientPointToViewBox(clientX, clientY, boxEl.getBoundingClientRect(), this.getViewBox());
+    const { sheetViewBox } = this.getSheetLayout();
+    return clientPointToViewBox(clientX, clientY, boxEl.getBoundingClientRect(), sheetViewBox);
   }
 
   private detectOverlaps(bbox: BBox): {
     overlappingLayers: OverlappingLayerRef[];
     overlappingElements: string[];
   } {
+    const { designViewBox } = this.getSheetLayout();
+    // 完全に余白内だけのストロークはデザインレイヤーに重ならない
+    if (!rectsIntersect(bbox, designViewBox)) {
+      return { overlappingLayers: [], overlappingElements: [] };
+    }
+
     const rootSvg = this.getActiveSourceSvg();
     if (!rootSvg) {
       return { overlappingLayers: [], overlappingElements: [] };
@@ -306,7 +386,9 @@ export class AnnotationController {
     const layerMetaMap = new Map(this.getLayers().map((l) => [l.id, l]));
     const allGroups = Array.from(rootSvg.querySelectorAll('g'));
     const layerGroups = allGroups.filter(
-      (g) => g.getAttributeNS(INKSCAPE_NS, 'groupmode') === 'layer' || g.getAttribute('inkscape:groupmode') === 'layer',
+      (g) =>
+        g.getAttributeNS(INKSCAPE_NS, 'groupmode') === 'layer' ||
+        g.getAttribute('inkscape:groupmode') === 'layer',
     ) as SVGGElement[];
 
     const overlappingLayers: OverlappingLayerRef[] = [];
@@ -314,8 +396,6 @@ export class AnnotationController {
     const overlappingElements: string[] = [];
     const seenElements = new Set<string>();
 
-    const viewBox = this.getViewBox();
-    // 手前（DOM 後ろ側）から順に判定
     for (let i = layerGroups.length - 1; i >= 0; i -= 1) {
       const layerEl = layerGroups[i];
       if (!isLayerVisibleInDom(layerEl)) {
@@ -332,12 +412,11 @@ export class AnnotationController {
       let layerHit = false;
 
       for (const el of drawables) {
-        // 入れ子の別レイヤーに属する要素は除外
         const closestLayer = el.closest('g[inkscape\\:groupmode="layer"]');
         if (closestLayer && closestLayer !== layerEl) {
           continue;
         }
-        const elBox = getElementBBoxInSvg(el, rootSvg, viewBox);
+        const elBox = getElementBBoxInDesign(el, rootSvg, designViewBox);
         if (!elBox || !rectsIntersect(bbox, elBox)) {
           continue;
         }
@@ -358,16 +437,58 @@ export class AnnotationController {
     return { overlappingLayers, overlappingElements };
   }
 
+  private eraseAlongSegment(ax: number, ay: number, bx: number, by: number): void {
+    const { designViewBox } = this.getSheetLayout();
+    const unit = getViewBoxUnit(designViewBox);
+    const radius = 14 * unit;
+
+    const remaining = this.items.filter((item) => {
+      if (item.kind === 'stroke') {
+        const widthExtra =
+          getStrokeRenderWidth(item.strokeWidth, item.penStyle ?? 'pen', unit) * 0.5;
+        return !doesEraserSegmentHitPoints(ax, ay, bx, by, item.points, radius + widthExtra);
+      }
+      if (item.kind === 'pin') {
+        return !doesEraserSegmentHitPoints(ax, ay, bx, by, [[item.x, item.y, 1]], 16 * unit + radius * 0.4);
+      }
+      const segBox: BBox = {
+        x: Math.min(ax, bx) - radius,
+        y: Math.min(ay, by) - radius,
+        width: Math.abs(bx - ax) + radius * 2,
+        height: Math.abs(by - ay) + radius * 2,
+      };
+      return !rectsIntersect(segBox, item.bbox);
+    });
+
+    if (remaining.length !== this.items.length) {
+      if (!this.eraserUndoPushed) {
+        this.pushHistory();
+        this.eraserUndoPushed = true;
+      }
+      this.eraserDidDelete = true;
+      this.items = remaining;
+      this.renderCommittedOverlays();
+    }
+  }
+
   private cancelDraft(): void {
     this.drawingPointerId = null;
     this.drawingTool = null;
     this.draftPoints = [];
     this.draftBoxStart = null;
     this.draftBoxCurrent = null;
-    this.renderOverlays();
+    this.eraserLastPoint = null;
+    this.eraserUndoPushed = false;
+    this.eraserDidDelete = false;
+    this.clearDraftOverlays();
   }
 
   private resolveDrawTool(e: PointerEvent): Exclude<AnnotationTool, 'view'> | null {
+    // スタイラスの消しゴム側ボタン
+    if (e.pointerType === 'pen' && (e.buttons & 32) !== 0) {
+      return 'eraser';
+    }
+
     if (e.pointerType === 'pen') {
       return this.tool === 'view' ? this.lastDrawTool : this.tool;
     }
@@ -390,6 +511,13 @@ export class AnnotationController {
     return `ann-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   }
 
+  private appendStrokePoint(pt: { x: number; y: number }, pressure: number, minDist = 0.8): void {
+    const last = this.draftPoints[this.draftPoints.length - 1];
+    if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= minDist) {
+      this.draftPoints.push([pt.x, pt.y, Math.round(pressure * 100) / 100]);
+    }
+  }
+
   private bindEvents(): void {
     this.stage.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null;
@@ -402,10 +530,9 @@ export class AnnotationController {
         try {
           this.stage.setPointerCapture(e.pointerId);
         } catch {
-          // ignore capture failure on synthetic/cancelled pointers
+          // ignore capture failure
         }
         if (this.activeTouches.size >= 2) {
-          // パームリジェクション / 2本指ピンチ優先
           this.isPinching = true;
           this.cancelDraft();
           this.panPointerId = null;
@@ -432,10 +559,15 @@ export class AnnotationController {
           return;
         }
         e.preventDefault();
-        this.stage.setPointerCapture(e.pointerId);
+        try {
+          this.stage.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore capture failure
+        }
 
         if (drawTool === 'pin') {
-          const unit = getViewBoxUnit(this.getViewBox());
+          const { designViewBox } = this.getSheetLayout();
+          const unit = getViewBoxUnit(designViewBox);
           const radius = 14 * unit;
           const bbox: BBox = {
             x: pt.x - radius,
@@ -457,29 +589,44 @@ export class AnnotationController {
             createdAt: new Date().toISOString(),
             ...overlaps,
           });
-          this.renderOverlays();
+          this.renderCommittedOverlays();
           this.onChange(this.getItems());
           return;
         }
 
         this.drawingPointerId = e.pointerId;
         this.drawingTool = drawTool;
-        if (drawTool === 'pen') {
+
+        if (drawTool === 'eraser') {
+          this.eraserLastPoint = pt;
+          this.eraserUndoPushed = false;
+          this.eraserDidDelete = false;
+          this.eraseAlongSegment(pt.x, pt.y, pt.x, pt.y);
+          return;
+        }
+
+        if (drawTool === 'pen' || drawTool === 'marker') {
           const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
           this.draftPoints = [[pt.x, pt.y, Math.round(pressure * 100) / 100]];
+          this.initDraftStrokePath(drawTool);
+          this.updateDraftStrokePath();
         } else {
           this.draftBoxStart = pt;
           this.draftBoxCurrent = pt;
+          this.initDraftBox();
+          this.updateDraftBox();
         }
-        this.renderOverlays();
         return;
       }
 
-      // Pan mode
       if (this.panPointerId === null) {
         this.panPointerId = e.pointerId;
         this.lastPanPoint = { x: e.clientX, y: e.clientY };
-        this.stage.setPointerCapture(e.pointerId);
+        try {
+          this.stage.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore capture failure
+        }
         e.preventDefault();
       }
     });
@@ -517,22 +664,33 @@ export class AnnotationController {
       }
 
       if (this.drawingPointerId === e.pointerId && this.drawingTool) {
-        const pt = this.clientToViewBox(e.clientX, e.clientY);
-        if (!pt) {
-          return;
-        }
         e.preventDefault();
 
-        if (this.drawingTool === 'pen') {
-          const last = this.draftPoints[this.draftPoints.length - 1];
-          if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 1.2) {
-            const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
-            this.draftPoints.push([pt.x, pt.y, Math.round(pressure * 100) / 100]);
-            this.renderOverlays();
+        if (this.drawingTool === 'eraser') {
+          const pt = this.clientToViewBox(e.clientX, e.clientY);
+          if (!pt) return;
+          const prev = this.eraserLastPoint ?? pt;
+          this.eraseAlongSegment(prev.x, prev.y, pt.x, pt.y);
+          this.eraserLastPoint = pt;
+          return;
+        }
+
+        if (this.drawingTool === 'pen' || this.drawingTool === 'marker') {
+          const samples =
+            typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+          const events = samples.length > 0 ? samples : [e];
+          for (const ev of events) {
+            const pt = this.clientToViewBox(ev.clientX, ev.clientY);
+            if (!pt) continue;
+            const pressure = ev.pointerType === 'pen' ? ev.pressure || 0.5 : 0.5;
+            this.appendStrokePoint(pt, pressure, 0.8);
           }
+          this.updateDraftStrokePath();
         } else if (this.drawingTool === 'box') {
+          const pt = this.clientToViewBox(e.clientX, e.clientY);
+          if (!pt) return;
           this.draftBoxCurrent = pt;
-          this.renderOverlays();
+          this.updateDraftBox();
         }
         return;
       }
@@ -564,10 +722,20 @@ export class AnnotationController {
 
       if (this.drawingPointerId === e.pointerId && this.drawingTool) {
         const tool = this.drawingTool;
-        const unit = getViewBoxUnit(this.getViewBox());
+        const { designViewBox } = this.getSheetLayout();
+        const unit = getViewBoxUnit(designViewBox);
 
-        if (tool === 'pen' && this.draftPoints.length > 0) {
-          const pad = Math.max(4, this.strokeWidth * 0.8) * unit;
+        if (tool === 'eraser') {
+          const changed = this.eraserDidDelete;
+          this.cancelDraft();
+          if (changed) {
+            this.onChange(this.getItems());
+          }
+          return;
+        }
+
+        if ((tool === 'pen' || tool === 'marker') && this.draftPoints.length > 0) {
+          const pad = Math.max(4, getStrokeRenderWidth(this.strokeWidth, tool, unit) * 0.5);
           const bbox = computePointsBBox(this.draftPoints, pad);
           const overlaps = this.detectOverlaps(bbox);
           this.pushHistory();
@@ -575,6 +743,8 @@ export class AnnotationController {
             id: this.createAnnotationId(),
             number: this.nextNumber++,
             kind: 'stroke',
+            penStyle: tool,
+            showBadge: false,
             color: this.color,
             strokeWidth: this.strokeWidth,
             points: this.draftPoints,
@@ -583,6 +753,7 @@ export class AnnotationController {
             createdAt: new Date().toISOString(),
             ...overlaps,
           });
+          this.renderCommittedOverlays();
           this.onChange(this.getItems());
         } else if (tool === 'box' && this.draftBoxStart && this.draftBoxCurrent) {
           const x = Math.min(this.draftBoxStart.x, this.draftBoxCurrent.x);
@@ -608,6 +779,7 @@ export class AnnotationController {
               createdAt: new Date().toISOString(),
               ...overlaps,
             });
+            this.renderCommittedOverlays();
             this.onChange(this.getItems());
           }
         }
@@ -639,7 +811,6 @@ export class AnnotationController {
       { passive: false },
     );
 
-    // iPadOS Safari でブラウザ標準ピンチズームが二重発動しないよう抑止
     for (const evtName of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
       this.stage.addEventListener(
         evtName,
@@ -650,9 +821,22 @@ export class AnnotationController {
       );
     }
 
-    // iPad Safari でペン長押しメニューが出ないよう抑止
     this.stage.addEventListener('contextmenu', (e) => {
       e.preventDefault();
     });
   }
+}
+
+export function getAnnotationRegionSummary(item: AnnotationItem, designViewBox: ViewBox): string {
+  const regions = classifyMarginRegions(item.bbox, designViewBox);
+  if (item.overlappingLayers.length > 0 && regions.length > 0) {
+    return `${item.overlappingLayers.map((l) => l.label).join(', ')} / ${regions.join('・')}`;
+  }
+  if (item.overlappingLayers.length > 0) {
+    return item.overlappingLayers.map((l) => l.label).join(', ');
+  }
+  if (regions.length > 0) {
+    return regions.join('・');
+  }
+  return 'なし';
 }

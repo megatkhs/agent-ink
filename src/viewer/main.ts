@@ -1,3 +1,4 @@
+import { computeProofSheetLayout } from '../shared/proof-sheet.ts';
 import {
   ANNOTATION_COLORS,
   type AnnotationColorId,
@@ -8,8 +9,14 @@ import {
   type DesignSummary,
   type ExportAnnotationResponse,
   type FontsStatusResponse,
+  type PaperTheme,
+  type ProofSheetLayout,
 } from '../shared/types.ts';
-import { AnnotationController, type AnnotationTool } from './annotation.ts';
+import {
+  AnnotationController,
+  type AnnotationTool,
+  getAnnotationRegionSummary,
+} from './annotation.ts';
 import { bindSliderHandle, scopeSvgIds, setSliderSplit, type CompareMode } from './compare.ts';
 import { ViewportController } from './viewport.ts';
 
@@ -53,6 +60,7 @@ const el = {
   btnLayersShowAll: byId('btn-layers-show-all'),
   btnSnapshot: byId('btn-snapshot'),
   btnFit: byId('btn-fit'),
+  btnQuickExport: byId<HTMLButtonElement>('btn-quick-export'),
   zoomReadout: byId('zoom-readout'),
   designMeta: byId('design-meta'),
   fontStatus: byId('font-status'),
@@ -64,6 +72,7 @@ const el = {
   btnPencilOnly: byId('btn-pencil-only'),
   btnUndo: byId<HTMLButtonElement>('btn-undo'),
   btnRedo: byId<HTMLButtonElement>('btn-redo'),
+  btnToolbarClear: byId('btn-toolbar-clear'),
   btnClearAnnotations: byId('btn-clear-annotations'),
   btnExport: byId<HTMLButtonElement>('btn-export'),
   exportResult: byId('export-result'),
@@ -76,13 +85,16 @@ const el = {
   toast: byId('toast'),
 };
 
+const defaultVb = { x: 0, y: 0, width: 960, height: 540 };
 const state = {
   designs: [] as DesignSummary[],
   currentDesignId: null as string | null,
   currentSource: null as DesignSourceResponse | null,
+  sheetLayout: computeProofSheetLayout(defaultVb) as ProofSheetLayout,
   beforeVersion: '' as string,
   beforeSource: null as DesignSourceResponse | null,
   compareMode: 'single' as CompareMode,
+  paperTheme: 'white' as PaperTheme,
   background: 'dark' as BackgroundMode,
   visibilityOverrides: {} as Record<string, boolean>,
   highlightedLayerId: null as string | null,
@@ -92,7 +104,7 @@ const state = {
 };
 
 let toastTimer: number | null = null;
-function showToast(message: string, durationMs = 2400): void {
+function showToast(message: string, durationMs = 2600): void {
   el.toast.textContent = message;
   el.toast.classList.remove('hidden');
   if (toastTimer !== null) {
@@ -105,6 +117,9 @@ function showToast(message: string, durationMs = 2400): void {
 }
 
 const artboards = Array.from(document.querySelectorAll<HTMLElement>('.artboard'));
+const proofSheets = Array.from(document.querySelectorAll<HTMLElement>('.proof-sheet'));
+const designFrames = Array.from(document.querySelectorAll<HTMLElement>('.design-frame'));
+
 const viewport = new ViewportController(artboards, (vp) => {
   el.zoomReadout.textContent = `${Math.round(vp.scale * 100)}%`;
 });
@@ -156,7 +171,7 @@ const annotationCtrl = new AnnotationController({
   getActiveOverlay,
   getActiveContainer,
   getActiveSourceSvg,
-  getViewBox: () => state.currentSource?.inspect.viewBox ?? { x: 0, y: 0, width: 960, height: 540 },
+  getSheetLayout: () => state.sheetLayout,
   getLayers: () => state.currentSource?.inspect.layers ?? [],
   onChange: (items) => {
     renderAnnotationList(items);
@@ -165,10 +180,23 @@ const annotationCtrl = new AnnotationController({
   },
 });
 
+function setPaperTheme(theme: PaperTheme): void {
+  state.paperTheme = theme;
+  for (const sheet of proofSheets) {
+    sheet.classList.remove('paper-white', 'paper-cream', 'paper-dark');
+    sheet.classList.add(`paper-${theme}`);
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-paper]')) {
+    btn.classList.toggle('active', btn.dataset.paper === theme);
+  }
+}
+
 function setBackground(mode: BackgroundMode): void {
   state.background = mode;
-  el.stage.classList.remove('bg-checker', 'bg-white', 'bg-cream', 'bg-dark');
-  el.stage.classList.add(`bg-${mode}`);
+  for (const frame of designFrames) {
+    frame.classList.remove('design-bg-checker', 'design-bg-white', 'design-bg-cream', 'design-bg-dark');
+    frame.classList.add(`design-bg-${mode}`);
+  }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-bg]')) {
     btn.classList.toggle('active', btn.dataset.bg === mode);
   }
@@ -184,14 +212,35 @@ function setCompareMode(mode: CompareMode): void {
     btn.classList.toggle('active', btn.dataset.compare === mode);
   }
   if (state.currentSource) {
-    viewport.fitToContainer(getActiveContainer(), state.currentSource.inspect.viewBox);
+    viewport.fitToContainer(getActiveContainer(), state.sheetLayout.sheetViewBox);
   }
 }
 
 function setActiveTool(tool: AnnotationTool): void {
   annotationCtrl.setTool(tool);
+  el.stage.classList.remove(
+    'tool-pen',
+    'tool-marker',
+    'tool-eraser',
+    'tool-view',
+    'tool-box',
+    'tool-pin',
+  );
+  el.stage.classList.add(`tool-${tool}`);
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
+  }
+}
+
+function updateProofHeaders(): void {
+  const source = state.currentSource;
+  if (!source) {
+    return;
+  }
+  const vb = source.inspect.viewBox;
+  const text = `agent-ink proof · ${source.id} · ${Math.round(vb.width)}×${Math.round(vb.height)}`;
+  for (const header of document.querySelectorAll<HTMLElement>('.proof-header')) {
+    header.textContent = text;
   }
 }
 
@@ -232,12 +281,10 @@ function updateHighlightBox(): void {
 }
 
 function mountAfterSvgs(svgText: string): void {
-  // single は元 ID を保持（highlight 枠・レイヤー参照用）、side-after / slider-after は ID 衝突防止のため prefix 付与
   el.svgSingleHost.innerHTML = svgText;
   el.svgSideAfterHost.innerHTML = scopeSvgIds(svgText, 'sa');
   el.svgSliderAfterHost.innerHTML = scopeSvgIds(svgText, 'sla');
 
-  // Side / Slider の layer 判定・表示切替用に data-orig-id を付与しておく
   for (const [host, prefix] of [
     [el.svgSideAfterHost, 'sa-'],
     [el.svgSliderAfterHost, 'sla-'],
@@ -378,11 +425,12 @@ function renderAnnotationList(items: AnnotationItem[]): void {
     const empty = document.createElement('li');
     empty.className = 'annotation-empty';
     empty.textContent =
-      'まだ赤入れはありません。ペン / 枠 / ピンを選んでキャンバスに描き込むと、重なるレイヤーと座標を自動で記録します。';
+      'デザインの上にも余白にも、赤ペンでそのまま手書きできます。書き終えたら「AI に渡す」を押してください。';
     el.annotationList.appendChild(empty);
     return;
   }
 
+  const designVb = state.sheetLayout.designViewBox;
   for (const item of items) {
     const meta = ANNOTATION_COLORS[item.color] ?? ANNOTATION_COLORS.red;
     const li = document.createElement('li');
@@ -397,7 +445,14 @@ function renderAnnotationList(items: AnnotationItem[]): void {
     num.className = 'ann-num';
     num.style.background = meta.hex;
     num.textContent = String(item.number);
-    const kindText = item.kind === 'stroke' ? 'ストローク' : item.kind === 'box' ? '枠囲み' : 'ピン';
+    const kindText =
+      item.kind === 'stroke'
+        ? item.penStyle === 'marker'
+          ? 'マーカー'
+          : '赤ペン'
+        : item.kind === 'box'
+          ? '枠囲み'
+          : 'ピン';
     const label = document.createElement('span');
     label.textContent = `${meta.label}・${kindText}`;
     badge.append(num, label);
@@ -412,29 +467,26 @@ function renderAnnotationList(items: AnnotationItem[]): void {
 
     const info = document.createElement('div');
     info.className = 'ann-meta';
-    const layersStr =
-      item.overlappingLayers.length > 0
-        ? item.overlappingLayers.map((l) => l.label).join(', ')
-        : 'なし';
-    const coordStr =
-      item.kind === 'pin'
-        ? `(${Math.round(item.x)}, ${Math.round(item.y)})`
-        : `x:${Math.round(item.bbox.x)} y:${Math.round(item.bbox.y)} ${Math.round(item.bbox.width)}×${Math.round(item.bbox.height)}`;
-    info.innerHTML = `<div>座標: <code>${coordStr}</code></div><div>レイヤー: ${layersStr}</div>`;
+    const summaryStr = getAnnotationRegionSummary(item, designVb);
+    info.innerHTML = `<div>位置: ${summaryStr}</div>`;
 
-    const textarea = document.createElement('textarea');
-    textarea.className = 'ann-note-input';
-    textarea.rows = 2;
-    textarea.placeholder = '修正メモを入力（例: 影をもう少し柔らかく）';
-    textarea.value = item.note;
-    textarea.addEventListener('input', () => {
-      annotationCtrl.updateNote(item.id, textarea.value);
-    });
-    textarea.addEventListener('compositionend', () => {
-      annotationCtrl.updateNote(item.id, textarea.value);
-    });
+    li.append(head, info);
 
-    li.append(head, info, textarea);
+    if (item.kind !== 'stroke' || item.note.trim().length > 0) {
+      const textarea = document.createElement('textarea');
+      textarea.className = 'ann-note-input';
+      textarea.rows = 2;
+      textarea.placeholder = '補足メモ（任意）';
+      textarea.value = item.note;
+      textarea.addEventListener('input', () => {
+        annotationCtrl.updateNote(item.id, textarea.value);
+      });
+      textarea.addEventListener('compositionend', () => {
+        annotationCtrl.updateNote(item.id, textarea.value);
+      });
+      li.appendChild(textarea);
+    }
+
     el.annotationList.appendChild(li);
   }
 }
@@ -500,6 +552,7 @@ async function loadDesign(designId: string, options: { preserveView?: boolean } 
 
   state.currentDesignId = designId;
   state.currentSource = source;
+  state.sheetLayout = computeProofSheetLayout(source.inspect.viewBox);
   el.stageEmpty.classList.add('hidden');
 
   if (!options.preserveView) {
@@ -510,9 +563,10 @@ async function loadDesign(designId: string, options: { preserveView?: boolean } 
     }
   }
 
-  viewport.setArtboardSize(source.inspect.viewBox);
+  viewport.setSheetLayout(state.sheetLayout, designFrames);
+  updateProofHeaders();
   mountAfterSvgs(source.svgText);
-  annotationCtrl.syncOverlayViewBox(source.inspect.viewBox);
+  annotationCtrl.syncOverlayViewBox(state.sheetLayout.sheetViewBox);
 
   if (designSummary) {
     populateBeforeSelect(designSummary);
@@ -529,12 +583,15 @@ async function loadDesign(designId: string, options: { preserveView?: boolean } 
   renderFontsStatus();
 
   if (!options.preserveView) {
-    viewport.fitToContainer(getActiveContainer(), source.inspect.viewBox);
+    viewport.fitToContainer(getActiveContainer(), state.sheetLayout.sheetViewBox);
     try {
       const latest = await fetchJson<{ annotation: AnnotationPayload | null }>(
         `/api/designs/${encodeURIComponent(designId)}/annotations`,
       );
       if (latest.annotation) {
+        if (latest.annotation.paperTheme) {
+          setPaperTheme(latest.annotation.paperTheme);
+        }
         annotationCtrl.setItems(latest.annotation.annotations ?? []);
         el.summaryNote.value = latest.annotation.summaryNote ?? '';
       } else {
@@ -596,9 +653,8 @@ function renderFontsStatus(): void {
   const missingCount = status?.missing.length ?? 0;
   const cachedCount = status?.cached.length ?? 0;
   const title = document.createElement('span');
-  title.textContent = missingCount > 0
-    ? `フォント (未取得 ${missingCount})`
-    : `フォント (${cachedCount} cached)`;
+  title.textContent =
+    missingCount > 0 ? `フォント (未取得 ${missingCount})` : `フォント (${cachedCount} cached)`;
 
   const syncBtn = document.createElement('button');
   syncBtn.className = 'btn btn-xs';
@@ -622,18 +678,14 @@ function renderFontsStatus(): void {
   const designFamilySet = new Set(
     (currentDesign?.fonts ?? []).map((f) => f.family.trim().toLowerCase()),
   );
-  const missingFamilySet = new Set(
-    status.missing.map((m) => m.family.trim().toLowerCase()),
-  );
-  const cachedFamilySet = new Set(
-    status.cached.map((c) => c.family.trim().toLowerCase()),
-  );
+  const missingFamilySet = new Set(status.missing.map((m) => m.family.trim().toLowerCase()));
+  const cachedFamilySet = new Set(status.cached.map((c) => c.family.trim().toLowerCase()));
 
-  const items = status.declared.length > 0
-    ? status.declared.map((d) => ({ family: d.family, weights: d.weights }))
-    : status.cached.map((c) => ({ family: c.family, weights: [c.weight] }));
+  const items =
+    status.declared.length > 0
+      ? status.declared.map((d) => ({ family: d.family, weights: d.weights }))
+      : status.cached.map((c) => ({ family: c.family, weights: [c.weight] }));
 
-  // 現行デザインで宣言されたフォントを先頭に出す
   items.sort((a, b) => {
     const aCur = designFamilySet.has(a.family.toLowerCase()) ? 0 : 1;
     const bCur = designFamilySet.has(b.family.toLowerCase()) ? 0 : 1;
@@ -706,7 +758,10 @@ function connectLiveReload(): void {
   };
   es.addEventListener('design-updated', async (evt) => {
     try {
-      const payload = JSON.parse((evt as MessageEvent).data) as { filename: string; designId: string | null };
+      const payload = JSON.parse((evt as MessageEvent).data) as {
+        filename: string;
+        designId: string | null;
+      };
       await refreshDesignList(state.currentDesignId ?? undefined);
       await refreshFontsStatus();
       showToast(`SVG 更新を反映しました (${payload.filename})`);
@@ -731,7 +786,9 @@ async function handleExport(): Promise<void> {
     return;
   }
   el.btnExport.disabled = true;
+  el.btnQuickExport.disabled = true;
   el.btnExport.textContent = '書き出し中...';
+  el.btnQuickExport.textContent = '書き出し中...';
   try {
     const payload: AnnotationPayload = {
       schemaVersion: 1,
@@ -739,6 +796,8 @@ async function handleExport(): Promise<void> {
       sourcePath: state.currentSource.sourcePath,
       exportedAt: new Date().toISOString(),
       background: state.background,
+      paperTheme: state.paperTheme,
+      proofMargin: state.sheetLayout.margin,
       viewBox: state.currentSource.inspect.viewBox,
       layers: state.currentSource.inspect.layers,
       annotations: annotationCtrl.getItems(),
@@ -764,18 +823,20 @@ async function handleExport(): Promise<void> {
       `<div>MD: <code>${res.mdPath}</code></div>`,
     ].join('');
     el.linkDownloadPng.href = res.latestPngUrl;
-    el.linkDownloadPng.download = `${state.currentDesignId}-annotated.png`;
+    el.linkDownloadPng.download = `${state.currentDesignId}-proof.png`;
     el.linkDownloadJson.href = res.latestJsonUrl;
     el.linkDownloadJson.download = `${state.currentDesignId}-annotation.json`;
     el.linkDownloadMd.href = res.latestMdUrl;
     el.linkDownloadMd.download = `${state.currentDesignId}-annotation.md`;
     el.exportPreviewImg.src = res.latestPngUrl;
-    showToast('合成 PNG と JSON/MD を保存しました');
+    showToast(`校正紙を保存しました → ${res.pngPath}（「詳細」から確認・コピー可）`, 4200);
   } catch (error) {
     showToast(`書き出しエラー: ${error instanceof Error ? error.message : String(error)}`, 4000);
   } finally {
     el.btnExport.disabled = false;
-    el.btnExport.textContent = '合成 PNG & JSON/MD を書き出し';
+    el.btnQuickExport.disabled = false;
+    el.btnExport.textContent = '校正紙 PNG & JSON/MD を書き出し';
+    el.btnQuickExport.textContent = 'AI に渡す';
   }
 }
 
@@ -783,7 +844,7 @@ async function handleSnapshot(): Promise<void> {
   if (!state.currentDesignId) {
     return;
   }
-  const label = window.prompt('スナップショット名（空欄なら日時で自動命名）:', '');
+  const label = window.prompt('退避スナップショット名（空欄なら日時で自動命名）:', '');
   if (label === null) {
     return;
   }
@@ -803,13 +864,14 @@ async function handleSnapshot(): Promise<void> {
   }
 }
 
-function bindUI(): void {
-  // iPad 縦向きなど狭い画面ではドロワーを初期折りたたみ
-  if (window.innerWidth <= 1024) {
-    el.drawerLayers.classList.add('collapsed');
-    el.drawerAnnotations.classList.add('collapsed');
+function handleClearAll(): void {
+  if (annotationCtrl.getItems().length === 0) return;
+  if (window.confirm('校正紙の赤入れをすべて消去しますか？')) {
+    annotationCtrl.clearAll();
   }
+}
 
+function bindUI(): void {
   el.btnToggleLayers.addEventListener('click', () => {
     el.drawerLayers.classList.toggle('collapsed');
   });
@@ -833,6 +895,12 @@ function bindUI(): void {
     });
   }
 
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-paper]')) {
+    btn.addEventListener('click', () => {
+      setPaperTheme((btn.dataset.paper ?? 'white') as PaperTheme);
+    });
+  }
+
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-bg]')) {
     btn.addEventListener('click', () => {
       setBackground((btn.dataset.bg ?? 'dark') as BackgroundMode);
@@ -841,7 +909,7 @@ function bindUI(): void {
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
     btn.addEventListener('click', () => {
-      setActiveTool((btn.dataset.tool ?? 'view') as AnnotationTool);
+      setActiveTool((btn.dataset.tool ?? 'pen') as AnnotationTool);
     });
   }
 
@@ -857,7 +925,7 @@ function bindUI(): void {
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-width]')) {
     btn.addEventListener('click', () => {
-      const width = Number.parseFloat(btn.dataset.width ?? '5');
+      const width = Number.parseFloat(btn.dataset.width ?? '4');
       annotationCtrl.setStrokeWidth(width);
       for (const b of document.querySelectorAll<HTMLButtonElement>('[data-width]')) {
         b.classList.toggle('active', b === btn);
@@ -869,17 +937,13 @@ function bindUI(): void {
     const next = !el.btnPencilOnly.classList.contains('active');
     el.btnPencilOnly.classList.toggle('active', next);
     annotationCtrl.setPencilOnly(next);
-    showToast(next ? 'Apple Pencil 専用モード ON（指はパン/ズーム）' : '指でも注釈を描き込めます');
+    showToast(next ? 'Pencil 専用 ON（指は移動・ピンチズーム）' : '指でも赤ペンで書き込めます');
   });
 
   el.btnUndo.addEventListener('click', () => annotationCtrl.undo());
   el.btnRedo.addEventListener('click', () => annotationCtrl.redo());
-  el.btnClearAnnotations.addEventListener('click', () => {
-    if (annotationCtrl.getItems().length === 0) return;
-    if (window.confirm('すべての赤入れ注釈を消去しますか？')) {
-      annotationCtrl.clearAll();
-    }
-  });
+  el.btnToolbarClear.addEventListener('click', handleClearAll);
+  el.btnClearAnnotations.addEventListener('click', handleClearAll);
 
   el.btnLayersShowAll.addEventListener('click', () => {
     state.visibilityOverrides = {};
@@ -890,12 +954,13 @@ function bindUI(): void {
 
   el.btnFit.addEventListener('click', () => {
     if (state.currentSource) {
-      viewport.fitToContainer(getActiveContainer(), state.currentSource.inspect.viewBox);
+      viewport.fitToContainer(getActiveContainer(), state.sheetLayout.sheetViewBox);
     }
   });
 
   el.btnSnapshot.addEventListener('click', handleSnapshot);
   el.btnExport.addEventListener('click', handleExport);
+  el.btnQuickExport.addEventListener('click', handleExport);
 
   el.btnCopyMd.addEventListener('click', async () => {
     if (!state.lastExportMarkdown) return;
@@ -933,11 +998,17 @@ function bindUI(): void {
       return;
     }
     switch (e.key.toLowerCase()) {
-      case 'v':
-        setActiveTool('view');
-        break;
       case 'p':
         setActiveTool('pen');
+        break;
+      case 'h':
+        setActiveTool('marker');
+        break;
+      case 'e':
+        setActiveTool('eraser');
+        break;
+      case 'v':
+        setActiveTool('view');
         break;
       case 'b':
         setActiveTool('box');
@@ -947,7 +1018,7 @@ function bindUI(): void {
         break;
       case '0':
         if (state.currentSource) {
-          viewport.fitToContainer(getActiveContainer(), state.currentSource.inspect.viewBox);
+          viewport.fitToContainer(getActiveContainer(), state.sheetLayout.sheetViewBox);
         }
         break;
     }
@@ -967,6 +1038,10 @@ async function init(): Promise<void> {
   const queryDesign = params.get('design') ?? undefined;
   const queryCompare = params.get('compare');
   const querySplit = params.get('split');
+  const queryPaper = params.get('paper');
+  if (queryPaper === 'white' || queryPaper === 'cream' || queryPaper === 'dark') {
+    setPaperTheme(queryPaper);
+  }
   if (queryCompare === 'single' || queryCompare === 'side' || queryCompare === 'slider') {
     setCompareMode(queryCompare);
   }

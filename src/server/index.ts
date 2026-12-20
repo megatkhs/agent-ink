@@ -12,7 +12,7 @@ import {
   syncFonts,
 } from '../core/fonts.ts';
 import { renderSvgToPng } from '../core/render.ts';
-import { composeAnnotatedSvg } from '../core/svg-layers.ts';
+import { composeAnnotatedSvg, composeProofSheetSvg } from '../core/svg-layers.ts';
 import {
   assertSafeId,
   assertWithinDir,
@@ -23,6 +23,7 @@ import {
   saveDesignSnapshot,
 } from '../core/workspace.ts';
 import { generateAnnotationMarkdown } from '../shared/annotation-svg.ts';
+import { computeProofSheetLayout } from '../shared/proof-sheet.ts';
 import type { AnnotationPayload, ExportAnnotationResponse } from '../shared/types.ts';
 import { DesignWatcher } from './watcher.ts';
 
@@ -306,12 +307,21 @@ export async function startServer(options: StartServerOptions): Promise<{
         const body = await readJsonBody<AnnotationPayload>(req);
         const design = await readDesignSvg(rootDir, designId);
 
+        const defaultLayout = computeProofSheetLayout(design.inspect.viewBox);
+        const proofMargin =
+          typeof body.proofMargin === 'number' && Number.isFinite(body.proofMargin) && body.proofMargin >= 0
+            ? Math.round(body.proofMargin)
+            : defaultLayout.margin;
+        const paperTheme = body.paperTheme ?? 'white';
+
         const payload: AnnotationPayload = {
           schemaVersion: 1,
           designId,
           sourcePath: design.sourcePath,
           exportedAt: body.exportedAt || new Date().toISOString(),
           background: body.background ?? 'dark',
+          paperTheme,
+          proofMargin,
           viewBox: design.inspect.viewBox,
           layers: design.inspect.layers,
           annotations: Array.isArray(body.annotations) ? body.annotations : [],
@@ -319,15 +329,24 @@ export async function startServer(options: StartServerOptions): Promise<{
           visibilityOverrides: body.visibilityOverrides,
         };
 
-        const composedSvg = composeAnnotatedSvg(
-          design.svgText,
-          payload.annotations,
-          payload.viewBox,
-          payload.visibilityOverrides,
-        );
         const fontFiles = await collectLocalFontFiles(rootDir);
+        const useProofSheet = proofMargin > 0;
+        const composedSvg = useProofSheet
+          ? composeProofSheetSvg(design.svgText, payload.annotations, payload.viewBox, {
+              designId,
+              background: payload.background,
+              paperTheme,
+              proofMargin,
+              visibilityOverrides: payload.visibilityOverrides,
+            })
+          : composeAnnotatedSvg(
+              design.svgText,
+              payload.annotations,
+              payload.viewBox,
+              payload.visibilityOverrides,
+            );
         const pngBuffer = await renderSvgToPng(composedSvg, {
-          background: payload.background,
+          background: useProofSheet ? undefined : payload.background,
           engine: 'resvg',
           fontFiles,
         });

@@ -10,7 +10,7 @@ import {
   syncFonts,
 } from '../core/fonts.ts';
 import { renderSvgToPng, type RenderEngine } from '../core/render.ts';
-import { composeAnnotatedSvg, parseSvgDocument } from '../core/svg-layers.ts';
+import { composeAnnotatedSvg, composeProofSheetSvg, parseSvgDocument } from '../core/svg-layers.ts';
 import { listDesigns, saveDesignSnapshot } from '../core/workspace.ts';
 import { startServer } from '../server/index.ts';
 import type { AnnotationPayload } from '../shared/types.ts';
@@ -231,12 +231,38 @@ async function cmdRender(args: string[]): Promise<void> {
     ...visibilityOverrides,
   };
 
-  const composed = composeAnnotatedSvg(
-    svgText,
-    annotationsPayload?.annotations ?? [],
-    inspect.viewBox,
-    Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
-  );
+  const useProofSheet =
+    annotationsPayload !== null &&
+    typeof annotationsPayload.proofMargin === 'number' &&
+    annotationsPayload.proofMargin > 0;
+
+  const resolvedBg = values.bg ?? annotationsPayload?.background;
+  const composed =
+    useProofSheet && annotationsPayload
+      ? composeProofSheetSvg(
+          svgText,
+          annotationsPayload.annotations ?? [],
+          inspect.viewBox,
+          {
+            designId: annotationsPayload.designId || path.basename(path.dirname(path.resolve(svgPath))),
+            background:
+              resolvedBg === 'checker' ||
+              resolvedBg === 'white' ||
+              resolvedBg === 'cream' ||
+              resolvedBg === 'dark'
+                ? resolvedBg
+                : 'dark',
+            paperTheme: annotationsPayload.paperTheme ?? 'white',
+            proofMargin: annotationsPayload.proofMargin,
+            visibilityOverrides: Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
+          },
+        )
+      : composeAnnotatedSvg(
+          svgText,
+          annotationsPayload?.annotations ?? [],
+          inspect.viewBox,
+          Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
+        );
 
   const rootDir = path.resolve(values.dir ?? '.');
   const cachedFontFiles = await collectLocalFontFiles(rootDir);
@@ -247,7 +273,7 @@ async function cmdRender(args: string[]): Promise<void> {
     engine,
     scale,
     width,
-    background: values.bg ?? annotationsPayload?.background,
+    background: useProofSheet ? undefined : resolvedBg,
     fontFiles,
   });
 
