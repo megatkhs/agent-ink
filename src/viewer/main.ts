@@ -202,10 +202,15 @@ function updateHighlightBox(): void {
     return;
   }
   try {
+    const parent = el.highlightSingle.parentElement;
+    if (!parent) {
+      el.highlightSingle.classList.add('hidden');
+      return;
+    }
     const bbox = layerEl.getBBox();
     const vb = state.currentSource.inspect.viewBox;
-    const scaleX = el.highlightSingle.parentElement!.clientWidth / vb.width;
-    const scaleY = el.highlightSingle.parentElement!.clientHeight / vb.height;
+    const scaleX = parent.clientWidth / vb.width;
+    const scaleY = parent.clientHeight / vb.height;
     el.highlightSingle.style.left = `${(bbox.x - vb.x) * scaleX}px`;
     el.highlightSingle.style.top = `${(bbox.y - vb.y) * scaleY}px`;
     el.highlightSingle.style.width = `${Math.max(4, bbox.width * scaleX)}px`;

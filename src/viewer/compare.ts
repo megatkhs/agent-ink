@@ -7,8 +7,7 @@ export type CompareMode = 'single' | 'side' | 'slider';
 export function scopeSvgIds(svgText: string, prefix: string): string {
   const ids = new Set<string>();
   const idAttrPattern = /\bid=(["'])([^"']+)\1/g;
-  let match: RegExpExecArray | null = null;
-  while ((match = idAttrPattern.exec(svgText)) !== null) {
+  for (const match of svgText.matchAll(idAttrPattern)) {
     ids.add(match[2]);
   }
   if (ids.size === 0) {

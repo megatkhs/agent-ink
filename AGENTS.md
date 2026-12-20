@@ -56,13 +56,17 @@
 ## 5. TypeScript 実装ルール（ツール本体の改修時）
 
 - `src/cli`・`src/server`・`src/core` は Node.js 26 のネイティブ TypeScript 実行（type stripping）で動作する。
-- 以下を厳守する:
-  - 相対 import には必ず `.ts` 拡張子を付ける
-  - 型のみの import には `import type` を使う（`verbatimModuleSyntax: true`）
-  - `enum` / `namespace` / parameter properties を使わない（`erasableSyntaxOnly: true`）
-- 改修後は必ず以下 3 コマンドを通す:
+- 以下は `biome.json`（Biome Linter）および `tsconfig.json` で機械的に検証される:
+  - 相対 import には必ず `.ts` 拡張子を付ける（拡張子省略・`.js`/`.mjs` 指定は `useImportExtensions` / `noRestrictedImports` でエラー）
+  - 型のみの import には `import type` を使う（`useImportType` + `verbatimModuleSyntax: true`）
+  - `enum` / `namespace` / parameter properties を使わない（`noEnum` / `noNamespace` / `noParameterProperties` + `erasableSyntaxOnly: true`）
+  - Node 組み込みモジュールには `node:` プレフィックスを付ける（`useNodejsImportProtocol`）
+- 改修後は必ず以下 4 コマンド（または一括の `pnpm run check`）を通す:
   ```bash
+  pnpm run lint
   pnpm run typecheck
   pnpm run build
   pnpm test
+  # または一括実行:
+  pnpm run check
   ```

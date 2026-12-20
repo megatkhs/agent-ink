@@ -127,6 +127,7 @@ agent-ink/
 ├── tests/                        # node:test 単体テスト
 ├── AGENTS.md                     # AI エージェント向け運用ルール
 ├── README.md
+├── biome.json                    # Biome Linter / Formatter 設定
 ├── package.json
 ├── tsconfig.json
 └── vite.config.ts
@@ -143,9 +144,14 @@ agent-ink/
 ## 検証コマンド
 
 ```bash
-pnpm run typecheck
-pnpm run build
-pnpm test
+pnpm run lint        # Biome Linter（TypeScript 実装ルールの機械検証）
+pnpm run lint:fix    # 自動修正可能な lint 指摘を修正
+pnpm run typecheck   # TypeScript 型チェック
+pnpm run build       # Web ビューア本番ビルド
+pnpm test            # 単体テスト（core / fonts / lint）
+
+# 上記 4 つを一括実行
+pnpm run check
 ```
 
 ## 残課題・今後の拡張案

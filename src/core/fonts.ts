@@ -112,9 +112,8 @@ export function buildGoogleFontsCssUrl(spec: FontSpec): string {
 export function parseGoogleFontsCss(cssText: string): ParsedFontFace[] {
   const faces: ParsedFontFace[] = [];
   const blockPattern = /@font-face\s*\{([\s\S]*?)\}/gi;
-  let blockMatch: RegExpExecArray | null = null;
 
-  while ((blockMatch = blockPattern.exec(cssText)) !== null) {
+  for (const blockMatch of cssText.matchAll(blockPattern)) {
     const body = blockMatch[1];
     const familyMatch = body.match(/font-family\s*:\s*(['"]?)([^;'"]+)\1\s*;/i);
     const styleMatch = body.match(/font-style\s*:\s*([^;\s]+)\s*;/i);
