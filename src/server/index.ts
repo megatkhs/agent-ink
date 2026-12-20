@@ -3,6 +3,14 @@ import { readFile, stat } from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  buildFontsCss,
+  collectLocalFontFiles,
+  getFontsCacheDir,
+  getFontsStatus,
+  registerFontDeclaration,
+  syncFonts,
+} from '../core/fonts.ts';
 import { renderSvgToPng } from '../core/render.ts';
 import { composeAnnotatedSvg } from '../core/svg-layers.ts';
 import {
@@ -30,6 +38,8 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.ico': 'image/x-icon',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -182,6 +192,82 @@ export async function startServer(options: StartServerOptions): Promise<{
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/fonts') {
+        const status = await getFontsStatus(rootDir);
+        sendJson(res, 200, status);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/fonts.css') {
+        const status = await getFontsStatus(rootDir);
+        const css = buildFontsCss(status.cached);
+        res.writeHead(200, {
+          'Content-Type': 'text/css; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(css);
+        return;
+      }
+
+      const fontFileMatch = pathname.match(/^\/api\/fonts\/files\/([^/]+)$/);
+      if (method === 'GET' && fontFileMatch) {
+        const fileName = assertSafeId(decodeURIComponent(fontFileMatch[1]), 'fileName');
+        const ext = path.extname(fileName).toLowerCase();
+        if (ext !== '.ttf' && ext !== '.otf') {
+          sendError(res, 400, '配信可能なフォントは .ttf / .otf のみです。');
+          return;
+        }
+        const fontsDir = getFontsCacheDir(rootDir);
+        const filePath = assertWithinDir(fontsDir, path.join(fontsDir, fileName));
+        if (!existsSync(filePath)) {
+          sendError(res, 404, '指定されたフォントファイルが見つかりません。');
+          return;
+        }
+        const content = await readFile(filePath);
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(content);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/fonts/sync') {
+        const body = await readJsonBody<{
+          family?: string;
+          weights?: number[];
+          italic?: boolean;
+          designId?: string;
+          force?: boolean;
+        }>(req);
+
+        let registeredIn: string | null = null;
+        if (body.family && body.family.trim().length > 0) {
+          registeredIn = await registerFontDeclaration(
+            rootDir,
+            {
+              family: body.family.trim(),
+              weights: body.weights,
+              italic: body.italic,
+            },
+            body.designId,
+          );
+        }
+
+        const syncResult = await syncFonts(rootDir, {
+          force: Boolean(body.force),
+        });
+        const status = await getFontsStatus(rootDir);
+        sendJson(res, 200, {
+          registeredIn,
+          downloaded: syncResult.downloaded,
+          skipped: syncResult.skipped,
+          totalCached: syncResult.totalCached,
+          status,
+        });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/designs') {
         const designs = await listDesigns(rootDir);
         sendJson(res, 200, { designs });
@@ -239,9 +325,11 @@ export async function startServer(options: StartServerOptions): Promise<{
           payload.viewBox,
           payload.visibilityOverrides,
         );
+        const fontFiles = await collectLocalFontFiles(rootDir);
         const pngBuffer = await renderSvgToPng(composedSvg, {
           background: payload.background,
           engine: 'resvg',
+          fontFiles,
         });
 
         const saved = await saveAnnotationExport(rootDir, payload, pngBuffer, (artifacts) =>

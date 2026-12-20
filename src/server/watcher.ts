@@ -9,47 +9,79 @@ export interface DesignUpdateEvent {
   timestamp: string;
 }
 
+export interface FontsUpdateEvent {
+  type: 'fonts-updated';
+  filename: string;
+  timestamp: string;
+}
+
 export class DesignWatcher {
   private readonly designsDir: string;
+  private readonly fontsDir: string;
   private readonly clients = new Set<ServerResponse>();
-  private watcher: FSWatcher | null = null;
-  private debounceTimer: NodeJS.Timeout | null = null;
+  private designWatcher: FSWatcher | null = null;
+  private fontsWatcher: FSWatcher | null = null;
+  private designDebounceTimer: NodeJS.Timeout | null = null;
+  private fontsDebounceTimer: NodeJS.Timeout | null = null;
   private keepAliveTimer: NodeJS.Timeout | null = null;
-  private pendingFilename = '';
+  private pendingDesignFile = '';
+  private pendingFontFile = '';
 
   constructor(rootDir: string) {
     this.designsDir = path.join(rootDir, 'designs');
+    this.fontsDir = path.join(rootDir, 'assets', 'fonts');
   }
 
   start(): void {
-    if (!existsSync(this.designsDir) || this.watcher) {
-      return;
+    if (existsSync(this.designsDir) && !this.designWatcher) {
+      this.designWatcher = watch(this.designsDir, { recursive: true }, (_eventType, rawFilename) => {
+        const filename = rawFilename ? String(rawFilename).split(path.sep).join('/') : '';
+        if (!filename || (!filename.endsWith('.svg') && !filename.endsWith('.json'))) {
+          return;
+        }
+        this.pendingDesignFile = filename;
+        if (this.designDebounceTimer) {
+          clearTimeout(this.designDebounceTimer);
+        }
+        this.designDebounceTimer = setTimeout(() => {
+          this.designDebounceTimer = null;
+          this.broadcastDesignUpdate(this.pendingDesignFile);
+        }, 150);
+      });
     }
 
-    this.watcher = watch(this.designsDir, { recursive: true }, (_eventType, rawFilename) => {
-      const filename = rawFilename ? String(rawFilename).split(path.sep).join('/') : '';
-      if (!filename || (!filename.endsWith('.svg') && !filename.endsWith('.json'))) {
-        return;
-      }
-      this.pendingFilename = filename;
-      if (this.debounceTimer) {
-        clearTimeout(this.debounceTimer);
-      }
-      this.debounceTimer = setTimeout(() => {
-        this.debounceTimer = null;
-        this.broadcastUpdate(this.pendingFilename);
-      }, 150);
-    });
-
-    this.keepAliveTimer = setInterval(() => {
-      for (const res of this.clients) {
-        try {
-          res.write(': keep-alive\n\n');
-        } catch {
-          this.clients.delete(res);
+    if (existsSync(this.fontsDir) && !this.fontsWatcher) {
+      this.fontsWatcher = watch(this.fontsDir, (_eventType, rawFilename) => {
+        const filename = rawFilename ? String(rawFilename).split(path.sep).join('/') : '';
+        const lower = filename.toLowerCase();
+        if (
+          !filename ||
+          (lower !== 'manifest.json' && !lower.endsWith('.ttf') && !lower.endsWith('.otf'))
+        ) {
+          return;
         }
-      }
-    }, 30_000);
+        this.pendingFontFile = filename;
+        if (this.fontsDebounceTimer) {
+          clearTimeout(this.fontsDebounceTimer);
+        }
+        this.fontsDebounceTimer = setTimeout(() => {
+          this.fontsDebounceTimer = null;
+          this.broadcastFontsUpdate(this.pendingFontFile);
+        }, 200);
+      });
+    }
+
+    if (!this.keepAliveTimer) {
+      this.keepAliveTimer = setInterval(() => {
+        for (const res of this.clients) {
+          try {
+            res.write(': keep-alive\n\n');
+          } catch {
+            this.clients.delete(res);
+          }
+        }
+      }, 30_000);
+    }
   }
 
   addClient(res: ServerResponse): void {
@@ -67,16 +99,8 @@ export class DesignWatcher {
     });
   }
 
-  private broadcastUpdate(filename: string): void {
-    const parts = filename.split('/');
-    const designId = parts.length > 1 ? parts[0] : parts[0]?.replace(/\.svg$/i, '') ?? null;
-    const payload: DesignUpdateEvent = {
-      type: 'design-updated',
-      filename,
-      designId,
-      timestamp: new Date().toISOString(),
-    };
-    const chunk = `event: design-updated\ndata: ${JSON.stringify(payload)}\n\n`;
+  private broadcast(eventName: string, payload: unknown): void {
+    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of this.clients) {
       try {
         res.write(chunk);
@@ -86,18 +110,47 @@ export class DesignWatcher {
     }
   }
 
+  private broadcastDesignUpdate(filename: string): void {
+    const parts = filename.split('/');
+    const designId = parts.length > 1 ? parts[0] : parts[0]?.replace(/\.svg$/i, '') ?? null;
+    const payload: DesignUpdateEvent = {
+      type: 'design-updated',
+      filename,
+      designId,
+      timestamp: new Date().toISOString(),
+    };
+    this.broadcast('design-updated', payload);
+  }
+
+  private broadcastFontsUpdate(filename: string): void {
+    const payload: FontsUpdateEvent = {
+      type: 'fonts-updated',
+      filename,
+      timestamp: new Date().toISOString(),
+    };
+    this.broadcast('fonts-updated', payload);
+  }
+
   close(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
+    if (this.designDebounceTimer) {
+      clearTimeout(this.designDebounceTimer);
+      this.designDebounceTimer = null;
+    }
+    if (this.fontsDebounceTimer) {
+      clearTimeout(this.fontsDebounceTimer);
+      this.fontsDebounceTimer = null;
     }
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
     }
-    if (this.watcher) {
-      this.watcher.close();
-      this.watcher = null;
+    if (this.designWatcher) {
+      this.designWatcher.close();
+      this.designWatcher = null;
+    }
+    if (this.fontsWatcher) {
+      this.fontsWatcher.close();
+      this.fontsWatcher = null;
     }
     for (const res of this.clients) {
       try {

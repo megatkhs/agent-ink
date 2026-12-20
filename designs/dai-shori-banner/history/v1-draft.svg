@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+     id="svg-dai-shori-banner-v1"
+     version="1.1"
+     viewBox="0 0 960 540"
+     width="960"
+     height="540">
+  <sodipodi:namedview
+    id="namedview-ds-v1"
+    pagecolor="#14171f"
+    bordercolor="#666666"
+    borderopacity="1.0"
+    inkscape:pagecheckerboard="true"
+    inkscape:document-units="px"
+    inkscape:current-layer="layer-typography"
+    showgrid="false" />
+
+  <!-- 01 Backdrop & Rays -->
+  <g id="layer-backdrop" inkscape:groupmode="layer" inkscape:label="01 Backdrop &amp; Rays">
+    <rect id="ds-backdrop-plate" x="128" y="114" width="704" height="292" rx="14" fill="#231426" />
+  </g>
+
+  <!-- 02 Wafu Gold Frame -->
+  <g id="layer-frame" inkscape:groupmode="layer" inkscape:label="02 Wafu Gold Frame">
+    <rect id="ds-frame-outer" x="128" y="114" width="704" height="292" rx="14" fill="none" stroke="#c89d3c" stroke-width="5" />
+    <rect id="ds-frame-inner" x="140" y="126" width="680" height="268" rx="8" fill="none" stroke="#7d6430" stroke-width="1.5" />
+  </g>
+
+  <!-- 03 Ink & Gold Splash -->
+  <g id="layer-brush-splash" inkscape:groupmode="layer" inkscape:label="03 Ink &amp; Gold Splash">
+    <line id="ds-accent-line" x1="200" y1="312" x2="760" y2="312" stroke="#8a6c2e" stroke-width="3" opacity="0.5" />
+  </g>
+
+  <!-- 04 Crest & Subbanner -->
+  <g id="layer-emblem" inkscape:groupmode="layer" inkscape:label="04 Crest &amp; Subbanner">
+    <polygon id="ds-crest-outer" transform="translate(480,104)" points="0,-28 28,0 0,28 -28,0" fill="#8c1e34" stroke="#c89d3c" stroke-width="3" />
+    <rect id="ds-subbanner-body" x="250" y="346" width="460" height="54" rx="6" fill="#8c1e34" stroke="#c89d3c" stroke-width="2" />
+  </g>
+
+  <!-- 05 Japanese Title -->
+  <g id="layer-typography" inkscape:groupmode="layer" inkscape:label="05 Japanese Title">
+    <text id="ds-title-fill"
+          x="480"
+          y="278"
+          text-anchor="middle"
+          font-family="Dela Gothic One, Noto Sans JP, sans-serif"
+          font-weight="400"
+          font-size="112"
+          letter-spacing="2"
+          fill="#f2c45a">大勝利!!</text>
+    <text id="ds-subtitle-fill"
+          x="480"
+          y="383"
+          text-anchor="middle"
+          font-family="Noto Sans JP, sans-serif"
+          font-weight="700"
+          font-size="24"
+          letter-spacing="4"
+          fill="#f5e6c8">完全制覇・特別報酬獲得</text>
+  </g>
+
+  <!-- 06 Sparkles & Petals -->
+  <g id="layer-sparkles" inkscape:groupmode="layer" inkscape:label="06 Sparkles &amp; Petals">
+    <circle id="ds-dot-01" cx="220" cy="186" r="4" fill="#f3d893" opacity="0.65" />
+    <circle id="ds-dot-02" cx="740" cy="186" r="4" fill="#f3d893" opacity="0.65" />
+  </g>
+</svg>

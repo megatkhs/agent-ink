@@ -1,0 +1,9 @@
+{
+  "title": "大勝利!! バナー",
+  "description": "Google Fonts (Dela Gothic One / Noto Sans JP) を用いた日本語の派手な演出文字と和風メタリック飾り枠サンプル",
+  "defaultBackground": "dark",
+  "fonts": [
+    { "family": "Dela Gothic One", "weights": [400] },
+    { "family": "Noto Sans JP", "weights": [700, 900] }
+  ]
+}

@@ -329,6 +329,55 @@ body {
   line-height: 1.5;
 }
 
+.font-status {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.font-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.font-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.font-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.font-chip.cached {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.font-chip.missing {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+}
+
 /* Layers List */
 .layer-list {
   list-style: none;

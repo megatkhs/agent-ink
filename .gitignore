@@ -7,3 +7,5 @@ exports/*
 !exports/.gitkeep
 annotations/*
 !annotations/.gitkeep
+assets/fonts/*
+!assets/fonts/.gitkeep

@@ -112,6 +112,43 @@ export interface AnnotationPayload {
   visibilityOverrides?: Record<string, boolean>;
 }
 
+export interface FontSpec {
+  family: string;
+  weights?: number[];
+  italic?: boolean;
+}
+
+export interface CachedFontFace {
+  family: string;
+  weight: number;
+  style: 'normal' | 'italic';
+  fileName: string;
+  sourceUrl: string;
+  provider: 'google-fonts' | 'local';
+  bytes: number;
+  fetchedAt: string;
+}
+
+export interface FontManifest {
+  schemaVersion: 1;
+  faces: CachedFontFace[];
+}
+
+export interface FontsStatusResponse {
+  declared: Array<{
+    family: string;
+    weights: number[];
+    italic: boolean;
+    sources: string[];
+  }>;
+  cached: CachedFontFace[];
+  missing: Array<{
+    family: string;
+    weight: number;
+    style: 'normal' | 'italic';
+  }>;
+}
+
 export interface DesignVersionInfo {
   id: string;
   label: string;
@@ -124,6 +161,7 @@ export interface DesignSummary {
   title: string;
   description: string;
   defaultBackground: BackgroundMode;
+  fonts: FontSpec[];
   sourcePath: string;
   updatedAt: string;
   layerCount: number;

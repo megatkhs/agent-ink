@@ -69,11 +69,18 @@ pnpm run ink -- list [--json]
 # SVG の viewBox・Inkscape 名前空間・レイヤー構造・警告を検証
 pnpm run ink -- inspect designs/level-up-badge/source.svg [--json]
 
-# PNG レンダリング（既定エンジン: resvg）
-pnpm run ink -- render designs/level-up-badge/source.svg -o exports/preview.png
+# PNG レンダリング（既定エンジン: resvg、assets/fonts/ を自動ロード）
+pnpm run ink -- render designs/dai-shori-banner/source.svg -o exports/preview.png
 pnpm run ink -- render designs/level-up-badge/source.svg -o exports/preview-2x.png --scale 2 --bg dark
 pnpm run ink -- render designs/level-up-badge/source.svg -o exports/only-title.png --only-layers layer-typography
 pnpm run ink -- render designs/level-up-badge/source.svg -o exports/with-notes.png --annotations annotations/level-up-badge/latest.json
+pnpm run ink -- render designs/level-up-badge/source.svg -o exports/custom-font.png --font-files ./path/to/font.ttf
+
+# Google Fonts ローカル TTF キャッシュ管理
+pnpm run ink -- fonts list [--json]
+pnpm run ink -- fonts sync [--force]
+pnpm run ink -- fonts add "Reggae One" --weights 400 [--design dai-shori-banner]
+pnpm run ink -- fonts install-local   # Inkscape 等向けに ~/.local/share/fonts/agent-ink/ へ配置
 
 # 配布用 SVG 最適化（正本と同じパスを指定するとエラーで拒否）
 pnpm run ink -- export designs/level-up-badge/source.svg -o exports/level-up-badge.min.svg [--precision 2] [--keep-ids]
@@ -82,13 +89,27 @@ pnpm run ink -- export designs/level-up-badge/source.svg -o exports/level-up-bad
 pnpm run ink -- snapshot level-up-badge --label v2
 ```
 
+## Google Fonts 連携（ローカル TTF キャッシュ）
+
+単なる `<link>` 読み込みでは `@resvg/resvg-js` にフォントが効かず、iPad ブラウザと文字幅がズレてしまいます。
+`agent-ink` では、宣言ファイル（`fonts.json` および各 `designs/<id>/design.json` の `fonts`）をもとに Google Fonts CSS2 API から **フル TTF** を `assets/fonts/` にキャッシュし（git 管理外）、以下で同じファイルを共有します。
+
+- `@resvg/resvg-js`（CLI `render` / 赤入れ合成 PNG）: `assets/fonts/*.{ttf,otf}` を自動ロード
+- Web ビューア: `/api/fonts.css`（`@font-face`）で同じローカル TTF を配信（オフライン / Tailscale 環境でも安定）
+- ビューア左パネルの「**Google Fonts 同期**」ボタン、または `pnpm run ink -- fonts sync` でいつでも同期可能
+- Inkscape で直接開いて同じフォントを使いたい場合は `pnpm run ink -- fonts install-local` で `~/.local/share/fonts/agent-ink/` に配置可能
+
 ## ディレクトリ構成
 
 ```text
 agent-ink/
+├── fonts.json                    # ワークスペース共通の Google Fonts 宣言
+├── assets/
+│   └── fonts/                    # 取得済み TTF キャッシュ（git 管理外）
 ├── designs/
-│   └── level-up-badge/
-│       ├── design.json           # タイトル・説明・既定背景
+│   ├── dai-shori-banner/         # 日本語演出文字サンプル（Dela Gothic One / Noto Sans JP）
+│   └── level-up-badge/           # 英語演出文字＆飾り枠サンプル
+│       ├── design.json           # タイトル・説明・既定背景・fonts 宣言
 │       ├── source.svg            # 正本（Inkscape 互換レイヤー付き SVG）
 │       └── history/
 │           └── v1-draft.svg      # Before 比較用スナップショット
@@ -129,9 +150,8 @@ pnpm test
 
 ## 残課題・今後の拡張案
 
-- GitHub リポジトリ（public / private）の作成とリモート設定
-- 日本語デザイン制作向けのフォントファイル同梱またはシステムフォント設定（現在は環境に入っている `DejaVu Sans` 等を使用）
-- Inkscape CLI 連携による PDF / EPS / アウトライン化パス書き出し
+- Inkscape CLI 連携による PDF / EPS / パスアウトライン化書き出し
 - 注釈のレイヤー別フィルタ表示・複数回の赤入れ履歴切替 UI
 - Web ビューア上での Before/After 差分ハイライトモード
 - iPad での複数回 Undo 永続化（LocalStorage 下書き保存）
+- 配布用 `export` 時のテキスト → `<path>` アウトライン化オプション

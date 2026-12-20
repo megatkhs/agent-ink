@@ -6,6 +6,7 @@ import type {
   DesignSourceResponse,
   DesignSummary,
   DesignVersionInfo,
+  FontSpec,
 } from '../shared/types.ts';
 import { parseSvgDocument } from './svg-layers.ts';
 
@@ -13,6 +14,7 @@ interface DesignMetaFile {
   title?: string;
   description?: string;
   defaultBackground?: BackgroundMode;
+  fonts?: FontSpec[];
 }
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
@@ -136,6 +138,7 @@ export async function listDesigns(rootDir: string): Promise<DesignSummary[]> {
         title: meta.title ?? entry.name,
         description: meta.description ?? '',
         defaultBackground: normalizeBackground(meta.defaultBackground),
+        fonts: Array.isArray(meta.fonts) ? meta.fonts : [],
         sourcePath: toPosixRelative(rootDir, sourceFile),
         updatedAt: info.mtime.toISOString(),
         layerCount: inspect.layers.length,
@@ -157,6 +160,7 @@ export async function listDesigns(rootDir: string): Promise<DesignSummary[]> {
         title: id,
         description: '',
         defaultBackground: 'dark',
+        fonts: [],
         sourcePath: toPosixRelative(rootDir, sourceFile),
         updatedAt: info.mtime.toISOString(),
         layerCount: inspect.layers.length,

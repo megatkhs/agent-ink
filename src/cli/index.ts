@@ -2,6 +2,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { exportOptimizedSvgFile } from '../core/export.ts';
+import {
+  collectLocalFontFiles,
+  getFontsStatus,
+  installFontsToUserLocal,
+  registerFontDeclaration,
+  syncFonts,
+} from '../core/fonts.ts';
 import { renderSvgToPng, type RenderEngine } from '../core/render.ts';
 import { composeAnnotatedSvg, parseSvgDocument } from '../core/svg-layers.ts';
 import { listDesigns, saveDesignSnapshot } from '../core/workspace.ts';
@@ -31,7 +38,18 @@ function printHelp(): void {
     --hide-layers <id1,id2>     非表示にするレイヤー ID
     --only-layers <id1,id2>     表示するレイヤー ID のみ指定
     --annotations <file.json>   赤入れ JSON を重ねて合成 PNG を出力
+    --font-files <f1,f2>        追加で読み込む TTF/OTF パス
+    --dir <path>                プロジェクトルート (既定: .)
     --engine <resvg|inkscape>   レンダリングエンジン (既定: resvg)
+
+  fonts <subcommand>            Google Fonts ローカル TTF キャッシュ管理
+    list [--json] [--dir <p>]   宣言・キャッシュ済み・未取得フォントを表示
+    add <family>                フォント宣言を追加して TTF を取得
+      --weights <400,700>       ウェイト (既定: 400)
+      --italic                  italic も含める
+      --design <design-id>      designs/<id>/design.json に追加 (省略時は fonts.json)
+    sync [--force] [--dir <p>]  宣言済みフォントの TTF を assets/fonts/ に同期
+    install-local [--dir <p>]   Inkscape 等向けに ~/.local/share/fonts/agent-ink/ へ配置
 
   export <svg> -o <out.svg>     配布用に SVGO 最適化 (正本上書きは拒否)
     --precision <num>           小数精度 (既定: 2)
@@ -169,6 +187,8 @@ async function cmdRender(args: string[]): Promise<void> {
       'hide-layers': { type: 'string' },
       'only-layers': { type: 'string' },
       annotations: { type: 'string' },
+      'font-files': { type: 'string' },
+      dir: { type: 'string', default: '.' },
       engine: { type: 'string', default: 'resvg' },
     },
   });
@@ -218,11 +238,17 @@ async function cmdRender(args: string[]): Promise<void> {
     Object.keys(mergedOverrides).length > 0 ? mergedOverrides : undefined,
   );
 
+  const rootDir = path.resolve(values.dir ?? '.');
+  const cachedFontFiles = await collectLocalFontFiles(rootDir);
+  const extraFontFiles = parseCsvIds(values['font-files']).map((p) => path.resolve(p));
+  const fontFiles = Array.from(new Set([...cachedFontFiles, ...extraFontFiles]));
+
   const png = await renderSvgToPng(composed, {
     engine,
     scale,
     width,
     background: values.bg ?? annotationsPayload?.background,
+    fontFiles,
   });
 
   const resolvedOut = path.resolve(outputPath);
@@ -258,6 +284,149 @@ async function cmdExport(args: string[]): Promise<void> {
   console.log(
     `最適化 SVG を書き出しました: ${outputPath} (${stats.inputBytes} -> ${stats.outputBytes} bytes, -${ratio}%)`,
   );
+}
+
+function parseWeightsCsv(raw: string | undefined): number[] {
+  if (!raw) {
+    return [400];
+  }
+  const parsed = raw
+    .split(',')
+    .map((s) => Number.parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n >= 100 && n <= 900);
+  if (parsed.length === 0) {
+    throw new Error(`不正な --weights 指定です: "${raw}"`);
+  }
+  return parsed;
+}
+
+async function cmdFonts(args: string[]): Promise<void> {
+  const [sub, ...rest] = args;
+  if (!sub || sub === '--help' || sub === '-h' || sub === 'help') {
+    console.log(`使い方:
+  fonts list [--json] [--dir <path>]
+  fonts add <family> [--weights 400,700] [--italic] [--design <design-id>] [--dir <path>]
+  fonts sync [--force] [--dir <path>]
+  fonts install-local [--dir <path>]`);
+    return;
+  }
+
+  if (sub === 'list') {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        dir: { type: 'string', default: '.' },
+        json: { type: 'boolean', default: false },
+      },
+    });
+    const status = await getFontsStatus(path.resolve(values.dir ?? '.'));
+    if (values.json) {
+      console.log(JSON.stringify(status, null, 2));
+      return;
+    }
+
+    console.log(`宣言フォント (${status.declared.length} ファミリ):`);
+    if (status.declared.length === 0) {
+      console.log('  (なし)');
+    } else {
+      for (const d of status.declared) {
+        console.log(
+          `  - ${d.family} [weights=${d.weights.join(',')}${d.italic ? ', italic' : ''}] ← ${d.sources.join(', ')}`,
+        );
+      }
+    }
+
+    console.log(`キャッシュ済み (${status.cached.length} フェイス):`);
+    if (status.cached.length === 0) {
+      console.log('  (なし — `pnpm run ink -- fonts sync` で取得してください)');
+    } else {
+      for (const c of status.cached) {
+        const kb = (c.bytes / 1024).toFixed(0);
+        console.log(
+          `  - ${c.family} ${c.weight} ${c.style} -> assets/fonts/${c.fileName} (${kb} KB, ${c.provider})`,
+        );
+      }
+    }
+
+    if (status.missing.length > 0) {
+      console.log(`未取得 (${status.missing.length} フェイス):`);
+      for (const m of status.missing) {
+        console.log(`  ! ${m.family} ${m.weight} ${m.style}`);
+      }
+    } else {
+      console.log('未取得: なし');
+    }
+    return;
+  }
+
+  if (sub === 'add') {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        weights: { type: 'string', default: '400' },
+        italic: { type: 'boolean', default: false },
+        design: { type: 'string' },
+        dir: { type: 'string', default: '.' },
+      },
+    });
+    const family = positionals.join(' ').trim();
+    if (!family) {
+      throw new Error('fonts add にはフォントファミリ名が必要です（例: "Dela Gothic One"）。');
+    }
+    const rootDir = path.resolve(values.dir ?? '.');
+    const weights = parseWeightsCsv(values.weights);
+    const savedIn = await registerFontDeclaration(
+      rootDir,
+      { family, weights, italic: values.italic },
+      values.design,
+    );
+    console.log(`フォント宣言を追加しました: ${savedIn} (${family}, weights=${weights.join(',')})`);
+    const result = await syncFonts(rootDir, {
+      specs: [{ family, weights, italic: values.italic }],
+    });
+    console.log(
+      `同期完了: ダウンロード ${result.downloaded.length} 件 / スキップ ${result.skipped} 件 / 合計キャッシュ ${result.totalCached} 件`,
+    );
+    return;
+  }
+
+  if (sub === 'sync') {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        dir: { type: 'string', default: '.' },
+        force: { type: 'boolean', default: false },
+      },
+    });
+    const rootDir = path.resolve(values.dir ?? '.');
+    const result = await syncFonts(rootDir, { force: values.force });
+    console.log(
+      `フォント同期完了: ダウンロード ${result.downloaded.length} 件 / スキップ ${result.skipped} 件 / 合計キャッシュ ${result.totalCached} 件`,
+    );
+    for (const f of result.downloaded) {
+      const kb = (f.bytes / 1024).toFixed(0);
+      console.log(`  + ${f.family} ${f.weight} ${f.style} -> assets/fonts/${f.fileName} (${kb} KB)`);
+    }
+    return;
+  }
+
+  if (sub === 'install-local') {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        dir: { type: 'string', default: '.' },
+      },
+    });
+    const result = await installFontsToUserLocal(path.resolve(values.dir ?? '.'));
+    console.log(`ローカルフォントへ配置しました: ${result.targetDir}`);
+    for (const name of result.copied) {
+      console.log(`  + ${name}`);
+    }
+    return;
+  }
+
+  throw new Error(`未知の fonts サブコマンドです: "${sub}"`);
 }
 
 async function cmdSnapshot(args: string[]): Promise<void> {
@@ -306,6 +475,9 @@ async function main(): Promise<void> {
       break;
     case 'snapshot':
       await cmdSnapshot(rest);
+      break;
+    case 'fonts':
+      await cmdFonts(rest);
       break;
     default:
       throw new Error(`未知のコマンドです: "${command}" (--help を確認してください)`);

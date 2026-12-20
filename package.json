@@ -8,7 +8,7 @@
     "dev:viewer": "vite --host 0.0.0.0 --port 5173",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/core.test.ts",
+    "test": "node --test tests/*.test.ts",
     "serve": "node src/cli/index.ts serve --host 0.0.0.0 --port 4173",
     "ink": "node src/cli/index.ts"
   },

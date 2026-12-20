@@ -7,6 +7,7 @@ import {
   type DesignSourceResponse,
   type DesignSummary,
   type ExportAnnotationResponse,
+  type FontsStatusResponse,
 } from '../shared/types.ts';
 import { AnnotationController, type AnnotationTool } from './annotation.ts';
 import { bindSliderHandle, scopeSvgIds, type CompareMode } from './compare.ts';
@@ -54,6 +55,7 @@ const el = {
   btnFit: byId('btn-fit'),
   zoomReadout: byId('zoom-readout'),
   designMeta: byId('design-meta'),
+  fontStatus: byId('font-status'),
   layerList: byId('layer-list'),
   layerWarnings: byId('layer-warnings'),
   annotationList: byId('annotation-list'),
@@ -84,6 +86,8 @@ const state = {
   background: 'dark' as BackgroundMode,
   visibilityOverrides: {} as Record<string, boolean>,
   highlightedLayerId: null as string | null,
+  fontsStatus: null as FontsStatusResponse | null,
+  syncingFonts: false,
   lastExportMarkdown: '',
 };
 
@@ -504,6 +508,7 @@ async function loadDesign(designId: string, options: { preserveView?: boolean } 
   }
 
   renderLayerList();
+  renderFontsStatus();
 
   if (!options.preserveView) {
     viewport.fitToContainer(getActiveContainer(), source.inspect.viewBox);
@@ -552,6 +557,123 @@ async function refreshDesignList(selectId?: string): Promise<void> {
   await loadDesign(nextId, { preserveView: nextId === state.currentDesignId });
 }
 
+function reloadFontsStylesheet(): void {
+  const link = document.getElementById('agent-ink-fonts-css') as HTMLLinkElement | null;
+  if (link) {
+    link.href = `/api/fonts.css?t=${Date.now()}`;
+  }
+  if ('fonts' in document) {
+    void document.fonts.ready.then(() => {
+      updateHighlightBox();
+    });
+  }
+}
+
+function renderFontsStatus(): void {
+  const status = state.fontsStatus;
+  el.fontStatus.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'font-status-head';
+  const missingCount = status?.missing.length ?? 0;
+  const cachedCount = status?.cached.length ?? 0;
+  const title = document.createElement('span');
+  title.textContent = missingCount > 0
+    ? `フォント (未取得 ${missingCount})`
+    : `フォント (${cachedCount} cached)`;
+
+  const syncBtn = document.createElement('button');
+  syncBtn.className = 'btn btn-xs';
+  syncBtn.textContent = state.syncingFonts ? '同期中...' : 'Google Fonts 同期';
+  syncBtn.disabled = state.syncingFonts;
+  syncBtn.addEventListener('click', () => {
+    void handleSyncFonts();
+  });
+  head.append(title, syncBtn);
+  el.fontStatus.appendChild(head);
+
+  if (!status || (status.declared.length === 0 && status.cached.length === 0)) {
+    const empty = document.createElement('div');
+    empty.style.color = 'var(--text-muted)';
+    empty.textContent = '宣言フォントなし';
+    el.fontStatus.appendChild(empty);
+    return;
+  }
+
+  const currentDesign = state.designs.find((d) => d.id === state.currentDesignId);
+  const designFamilySet = new Set(
+    (currentDesign?.fonts ?? []).map((f) => f.family.trim().toLowerCase()),
+  );
+  const missingFamilySet = new Set(
+    status.missing.map((m) => m.family.trim().toLowerCase()),
+  );
+  const cachedFamilySet = new Set(
+    status.cached.map((c) => c.family.trim().toLowerCase()),
+  );
+
+  const items = status.declared.length > 0
+    ? status.declared.map((d) => ({ family: d.family, weights: d.weights }))
+    : status.cached.map((c) => ({ family: c.family, weights: [c.weight] }));
+
+  // 現行デザインで宣言されたフォントを先頭に出す
+  items.sort((a, b) => {
+    const aCur = designFamilySet.has(a.family.toLowerCase()) ? 0 : 1;
+    const bCur = designFamilySet.has(b.family.toLowerCase()) ? 0 : 1;
+    return aCur - bCur || a.family.localeCompare(b.family);
+  });
+
+  const chips = document.createElement('div');
+  chips.className = 'font-chips';
+  for (const item of items) {
+    const key = item.family.toLowerCase();
+    const chip = document.createElement('span');
+    chip.className = 'font-chip';
+    if (missingFamilySet.has(key)) {
+      chip.classList.add('missing');
+      chip.title = '未取得 — 「Google Fonts 同期」でローカル TTF を取得';
+    } else if (cachedFamilySet.has(key)) {
+      chip.classList.add('cached');
+      chip.title = 'ローカル TTF キャッシュ済み（resvg / ブラウザ共通）';
+    }
+    chip.textContent = `${item.family} (${item.weights.join('/')})`;
+    chips.appendChild(chip);
+  }
+  el.fontStatus.appendChild(chips);
+}
+
+async function refreshFontsStatus(): Promise<void> {
+  try {
+    state.fontsStatus = await fetchJson<FontsStatusResponse>('/api/fonts');
+    renderFontsStatus();
+  } catch {
+    // ignore fonts status fetch failure
+  }
+}
+
+async function handleSyncFonts(): Promise<void> {
+  state.syncingFonts = true;
+  renderFontsStatus();
+  try {
+    const res = await fetchJson<{
+      downloaded: Array<{ family: string; weight: number }>;
+      skipped: number;
+      status: FontsStatusResponse;
+    }>('/api/fonts/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    state.fontsStatus = res.status;
+    reloadFontsStylesheet();
+    showToast(`フォント同期完了: 新規 ${res.downloaded.length} 件 / キャッシュ利用 ${res.skipped} 件`);
+  } catch (error) {
+    showToast(`フォント同期エラー: ${error instanceof Error ? error.message : String(error)}`, 4000);
+  } finally {
+    state.syncingFonts = false;
+    renderFontsStatus();
+  }
+}
+
 function connectLiveReload(): void {
   const es = new EventSource('/api/events');
   es.onopen = () => {
@@ -568,9 +690,20 @@ function connectLiveReload(): void {
     try {
       const payload = JSON.parse((evt as MessageEvent).data) as { filename: string; designId: string | null };
       await refreshDesignList(state.currentDesignId ?? undefined);
+      await refreshFontsStatus();
       showToast(`SVG 更新を反映しました (${payload.filename})`);
     } catch {
       // ignore reload error
+    }
+  });
+  es.addEventListener('fonts-updated', async (evt) => {
+    try {
+      const payload = JSON.parse((evt as MessageEvent).data) as { filename: string };
+      reloadFontsStylesheet();
+      await refreshFontsStatus();
+      showToast(`フォント更新を反映しました (${payload.filename})`);
+    } catch {
+      // ignore font reload error
     }
   });
 }
@@ -810,6 +943,7 @@ async function init(): Promise<void> {
   renderAnnotationList([]);
   try {
     await refreshDesignList();
+    await refreshFontsStatus();
     connectLiveReload();
   } catch (error) {
     el.stageEmpty.textContent = `読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`;

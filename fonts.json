@@ -1,0 +1,6 @@
+{
+  "fonts": [
+    { "family": "Dela Gothic One", "weights": [400] },
+    { "family": "Noto Sans JP", "weights": [700, 900] }
+  ]
+}

@@ -49,7 +49,9 @@
 ## 4. `resvg` 互換性・フォント注意
 
 - `<foreignObject>` や HTML/CSS の `filter` / `backdrop-filter` は使わず、標準 SVG 要素・グラデーション・`feDropShadow` / `feGaussianBlur` のみを使う。
-- 実行環境のシステムフォントに注意する（本環境では `DejaVu Sans`, `DejaVu Serif`, `Liberation Sans` 等が利用可能）。日本語テキストを SVG に含める場合は、描画環境に対応するフォントファイルを用意するか `--font-files` 対応を行う。
+- 日本語・装飾フォントは `fonts.json` または `designs/<design-id>/design.json` の `fonts` 配列に宣言し、`pnpm run ink -- fonts sync` で `assets/fonts/` にローカル TTF をキャッシュする（`render` と赤入れ合成 PNG が自動ロードし、ビューアは `/api/fonts.css` で同じ TTF を配信する）。
+- **`font-weight` は取得したウェイトに厳密一致させること**。たとえば `Dela Gothic One` は `400` のみ存在するため、SVG 側で `font-weight="900"` を指定すると `resvg` が別フォントにフォールバックする場合がある（必ず `font-weight="400"` とする）。
+- ダウンロード済み `.ttf` / `.otf` および `assets/fonts/manifest.json` は `.gitignore` 対象でありコミットしない。
 
 ## 5. TypeScript 実装ルール（ツール本体の改修時）
 
