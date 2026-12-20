@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+     id="svg-level-up-badge-v1"
+     version="1.1"
+     viewBox="0 0 960 540"
+     width="960"
+     height="540">
+  <sodipodi:namedview
+    id="namedview-v1"
+    pagecolor="#14171f"
+    bordercolor="#666666"
+    borderopacity="1.0"
+    inkscape:pagecheckerboard="true"
+    inkscape:document-units="px"
+    inkscape:current-layer="layer-typography"
+    showgrid="false" />
+
+  <!-- 01 Backdrop Glow -->
+  <g id="layer-backdrop" inkscape:groupmode="layer" inkscape:label="01 Backdrop Glow">
+    <rect id="backdrop-plate" x="128" y="114" width="704" height="292" rx="18" fill="#1e2433" />
+  </g>
+
+  <!-- 02 Ornate Frame -->
+  <g id="layer-frame" inkscape:groupmode="layer" inkscape:label="02 Ornate Frame">
+    <rect id="frame-outer" x="128" y="114" width="704" height="292" rx="18" fill="none" stroke="#c89d3c" stroke-width="5" />
+    <rect id="frame-inner-line" x="140" y="126" width="680" height="268" rx="12" fill="none" stroke="#7d6430" stroke-width="1.5" />
+  </g>
+
+  <!-- 03 Ribbon & Banner -->
+  <g id="layer-ribbon" inkscape:groupmode="layer" inkscape:label="03 Ribbon &amp; Banner">
+    <rect id="ribbon-body" x="240" y="340" width="480" height="58" rx="8" fill="#9c2a3b" stroke="#c89d3c" stroke-width="2" />
+  </g>
+
+  <!-- 04 Crown & Stars -->
+  <g id="layer-emblem" inkscape:groupmode="layer" inkscape:label="04 Crown &amp; Stars">
+    <g id="crown-group" transform="translate(480,104)">
+      <path id="crown-silhouette"
+            d="M -60,12 L -68,-28 L -28,-4 L 0,-42 L 28,-4 L 68,-28 L 60,12 Z"
+            fill="#d4a644"
+            stroke="#694e16"
+            stroke-width="2.5"
+            stroke-linejoin="round" />
+    </g>
+    <g id="emblem-side-stars">
+      <polygon id="star-left-big"
+               transform="translate(188,248) scale(0.75)"
+               points="0,-24 7,-7 24,-7 10,4 15,22 0,11 -15,22 -10,4 -24,-7 -7,-7"
+               fill="#c89d3c" />
+      <polygon id="star-right-big"
+               transform="translate(772,248) scale(0.75)"
+               points="0,-24 7,-7 24,-7 10,4 15,22 0,11 -15,22 -10,4 -24,-7 -7,-7"
+               fill="#c89d3c" />
+    </g>
+  </g>
+
+  <!-- 05 Title Typography -->
+  <g id="layer-typography" inkscape:groupmode="layer" inkscape:label="05 Title Typography">
+    <text id="title-fill"
+          x="480"
+          y="268"
+          text-anchor="middle"
+          font-family="DejaVu Sans, Liberation Sans, sans-serif"
+          font-weight="700"
+          font-size="94"
+          letter-spacing="2"
+          fill="#f3c65f">LEVEL UP!</text>
+    <text id="subtitle-fill"
+          x="480"
+          y="378"
+          text-anchor="middle"
+          font-family="DejaVu Sans, Liberation Sans, sans-serif"
+          font-weight="600"
+          font-size="24"
+          letter-spacing="4"
+          fill="#f5e6c8">STAGE CLEAR BONUS</text>
+  </g>
+
+  <!-- 06 Sparkles & Shine -->
+  <g id="layer-sparkles" inkscape:groupmode="layer" inkscape:label="06 Sparkles &amp; Shine">
+    <circle id="dot-01" cx="250" cy="186" r="4" fill="#f3d893" opacity="0.7" />
+    <circle id="dot-02" cx="712" cy="186" r="4" fill="#f3d893" opacity="0.7" />
+  </g>
+</svg>

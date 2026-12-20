@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>agent-ink — レイヤー付き SVG ビューア &amp; 赤入れ</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-group">
+          <button id="btn-toggle-layers" class="btn btn-icon" title="レイヤーパネル切替" aria-label="レイヤーパネル切替">
+            Layers
+          </button>
+          <span class="brand">agent-ink</span>
+          <select id="design-select" class="select" aria-label="デザイン選択"></select>
+          <span id="live-status" class="live-badge" title="ライブリロード状態">
+            <span class="live-dot"></span>
+            <span id="live-text">接続中</span>
+          </span>
+        </div>
+
+        <div class="topbar-group topbar-center">
+          <div class="segmented" role="group" aria-label="比較モード">
+            <button data-compare="single" class="seg-btn active">単体</button>
+            <button data-compare="side" class="seg-btn">並列比較</button>
+            <button data-compare="slider" class="seg-btn">スライダー</button>
+          </div>
+          <label id="before-version-wrap" class="before-select-wrap hidden">
+            <span>Before:</span>
+            <select id="before-select" class="select select-compact" aria-label="Before バージョン"></select>
+          </label>
+        </div>
+
+        <div class="topbar-group">
+          <div class="bg-switcher" role="group" aria-label="背景切替">
+            <button data-bg="checker" class="bg-btn bg-swatch-checker" title="透過市松" aria-label="透過市松"></button>
+            <button data-bg="white" class="bg-btn bg-swatch-white" title="白背景" aria-label="白背景"></button>
+            <button data-bg="cream" class="bg-btn bg-swatch-cream" title="クリーム背景" aria-label="クリーム背景"></button>
+            <button data-bg="dark" class="bg-btn bg-swatch-dark active" title="暗色背景" aria-label="暗色背景"></button>
+          </div>
+          <button id="btn-snapshot" class="btn" title="現在の正本を history/ に保存">スナップショット</button>
+          <button id="btn-fit" class="btn btn-compact" title="全体表示 (0)">Fit</button>
+          <span id="zoom-readout" class="zoom-readout">100%</span>
+          <button id="btn-toggle-annotations" class="btn btn-icon" title="注釈パネル切替" aria-label="注釈パネル切替">
+            注釈 <span id="annotation-count-badge" class="count-badge">0</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside id="drawer-layers" class="drawer drawer-left">
+          <div class="drawer-header">
+            <h2>レイヤー</h2>
+            <button id="btn-layers-show-all" class="btn btn-xs">すべて表示</button>
+          </div>
+          <div id="design-meta" class="design-meta"></div>
+          <ul id="layer-list" class="layer-list"></ul>
+          <div id="layer-warnings" class="layer-warnings hidden"></div>
+        </aside>
+
+        <section id="stage" class="stage bg-dark" aria-label="SVG プレビューステージ">
+          <!-- Single View -->
+          <div id="view-single" class="stage-view">
+            <div class="canvas-viewport" data-viewport-target="single">
+              <div class="artboard" data-artboard="single">
+                <div id="svg-single-host" class="svg-host"></div>
+                <svg id="overlay-single" class="annotation-overlay" aria-hidden="true"></svg>
+                <div id="highlight-single" class="highlight-box hidden"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Side-by-Side View -->
+          <div id="view-side" class="stage-view stage-side hidden">
+            <div class="side-pane">
+              <div class="pane-label" id="side-before-label">Before</div>
+              <div class="canvas-viewport" data-viewport-target="side-before">
+                <div class="artboard" data-artboard="side-before">
+                  <div id="svg-side-before-host" class="svg-host"></div>
+                </div>
+              </div>
+            </div>
+            <div class="side-divider"></div>
+            <div class="side-pane">
+              <div class="pane-label">After (現行)</div>
+              <div class="canvas-viewport" data-viewport-target="side-after">
+                <div class="artboard" data-artboard="side-after">
+                  <div id="svg-side-after-host" class="svg-host"></div>
+                  <svg id="overlay-side" class="annotation-overlay" aria-hidden="true"></svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Slider Compare View -->
+          <div id="view-slider" class="stage-view hidden" style="--split: 50%;">
+            <div class="canvas-viewport" data-viewport-target="slider">
+              <div class="artboard slider-artboard" data-artboard="slider">
+                <div id="svg-slider-after-host" class="svg-host"></div>
+                <div class="slider-before-clip">
+                  <div id="svg-slider-before-host" class="svg-host"></div>
+                </div>
+                <svg id="overlay-slider" class="annotation-overlay" aria-hidden="true"></svg>
+              </div>
+            </div>
+            <div id="slider-handle" class="slider-handle" role="slider" aria-label="比較スライダー" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+              <div class="slider-line"></div>
+              <div class="slider-knob">⇄</div>
+            </div>
+            <div class="slider-badge slider-badge-left" id="slider-before-label">Before</div>
+            <div class="slider-badge slider-badge-right">After (現行)</div>
+          </div>
+
+          <!-- Floating Annotation Toolbar -->
+          <div id="toolbar" class="floating-toolbar" role="toolbar" aria-label="赤入れツール">
+            <div class="toolbar-section">
+              <button data-tool="view" class="tool-btn active" title="閲覧・パン (V)">閲覧</button>
+              <button data-tool="pen" class="tool-btn" title="ペン書き込み (P)">ペン</button>
+              <button data-tool="box" class="tool-btn" title="枠囲み (B)">枠</button>
+              <button data-tool="pin" class="tool-btn" title="ピンメモ (M)">ピン</button>
+            </div>
+            <div class="toolbar-sep"></div>
+            <div class="toolbar-section" aria-label="色選択">
+              <button data-color="red" class="color-dot active" style="--c: #ef4444" title="赤: 要修正・位置ズレ"></button>
+              <button data-color="blue" class="color-dot" style="--c: #3b82f6" title="青: 確認・質問・提案"></button>
+              <button data-color="green" class="color-dot" style="--c: #10b981" title="緑: OK・採用したい点"></button>
+              <button data-color="amber" class="color-dot" style="--c: #f59e0b" title="黄: バランス・装飾調整"></button>
+            </div>
+            <div class="toolbar-sep"></div>
+            <div class="toolbar-section" aria-label="線幅">
+              <button data-width="3" class="width-btn" title="細">S</button>
+              <button data-width="5" class="width-btn active" title="中">M</button>
+              <button data-width="9" class="width-btn" title="太">L</button>
+            </div>
+            <div class="toolbar-sep"></div>
+            <div class="toolbar-section">
+              <button id="btn-pencil-only" class="tool-btn toggle active" title="ON のとき、指は常にパン/ズーム、Apple Pencil は常に書き込み">
+                Pencil 専用
+              </button>
+              <button id="btn-undo" class="tool-btn" title="元に戻す (Cmd/Ctrl+Z)" disabled>戻す</button>
+              <button id="btn-redo" class="tool-btn" title="やり直す (Cmd/Ctrl+Shift+Z)" disabled>進む</button>
+            </div>
+          </div>
+
+          <div id="stage-empty" class="stage-empty hidden">デザインを読み込み中...</div>
+        </section>
+
+        <aside id="drawer-annotations" class="drawer drawer-right">
+          <div class="drawer-header">
+            <h2>赤入れ &amp; 出力</h2>
+            <button id="btn-clear-annotations" class="btn btn-xs btn-danger">全消去</button>
+          </div>
+
+          <div class="summary-note-box">
+            <label for="summary-note">全体メモ（AI への要約指示）</label>
+            <textarea id="summary-note" rows="3" placeholder="例: タイトルの主張を保ちつつ、王冠の影をもう少し引き締めたい"></textarea>
+          </div>
+
+          <ul id="annotation-list" class="annotation-list"></ul>
+
+          <div class="export-panel">
+            <button id="btn-export" class="btn btn-primary btn-block">合成 PNG &amp; JSON/MD を書き出し</button>
+            <div id="export-result" class="export-result hidden">
+              <div class="export-paths" id="export-paths"></div>
+              <div class="export-actions">
+                <button id="btn-copy-md" class="btn btn-compact">Markdown コピー</button>
+                <a id="link-download-png" class="btn btn-compact" download>PNG</a>
+                <a id="link-download-json" class="btn btn-compact" download>JSON</a>
+                <a id="link-download-md" class="btn btn-compact" download>MD</a>
+              </div>
+              <img id="export-preview-img" class="export-preview-img" alt="合成 PNG プレビュー" />
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

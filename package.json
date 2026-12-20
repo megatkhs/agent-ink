@@ -1,0 +1,25 @@
+{
+  "name": "agent-ink",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node src/cli/index.ts serve --host 0.0.0.0 --port 4174",
+    "dev:viewer": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/core.test.ts",
+    "serve": "node src/cli/index.ts serve --host 0.0.0.0 --port 4173",
+    "ink": "node src/cli/index.ts"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "fast-xml-parser": "^5.0.0",
+    "svgo": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}
