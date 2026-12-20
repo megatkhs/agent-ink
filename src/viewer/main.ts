@@ -10,7 +10,7 @@ import {
   type FontsStatusResponse,
 } from '../shared/types.ts';
 import { AnnotationController, type AnnotationTool } from './annotation.ts';
-import { bindSliderHandle, scopeSvgIds, type CompareMode } from './compare.ts';
+import { bindSliderHandle, scopeSvgIds, setSliderSplit, type CompareMode } from './compare.ts';
 import { ViewportController } from './viewport.ts';
 
 const INKSCAPE_NS = 'http://www.inkscape.org/namespaces/inkscape';
@@ -109,9 +109,19 @@ const viewport = new ViewportController(artboards, (vp) => {
   el.zoomReadout.textContent = `${Math.round(vp.scale * 100)}%`;
 });
 
-function getActiveContainer(): HTMLElement {
+function getActiveContainer(clientX?: number, clientY?: number): HTMLElement {
   if (state.compareMode === 'side') {
-    return el.viewSide.querySelector<HTMLElement>('[data-viewport-target="side-after"]') ?? el.stage;
+    const beforePane = el.viewSide.querySelector<HTMLElement>('[data-viewport-target="side-before"]');
+    const afterPane = el.viewSide.querySelector<HTMLElement>('[data-viewport-target="side-after"]');
+    if (clientX !== undefined && beforePane && afterPane) {
+      const beforeRect = beforePane.getBoundingClientRect();
+      if (clientX >= beforeRect.left && clientX <= beforeRect.right) {
+        if (clientY === undefined || (clientY >= beforeRect.top && clientY <= beforeRect.bottom)) {
+          return beforePane;
+        }
+      }
+    }
+    return afterPane ?? beforePane ?? el.stage;
   }
   if (state.compareMode === 'slider') {
     return el.viewSlider.querySelector<HTMLElement>('[data-viewport-target="slider"]') ?? el.stage;
@@ -418,6 +428,9 @@ function renderAnnotationList(items: AnnotationItem[]): void {
     textarea.placeholder = '修正メモを入力（例: 影をもう少し柔らかく）';
     textarea.value = item.note;
     textarea.addEventListener('input', () => {
+      annotationCtrl.updateNote(item.id, textarea.value);
+    });
+    textarea.addEventListener('compositionend', () => {
       annotationCtrl.updateNote(item.id, textarea.value);
     });
 
@@ -897,8 +910,12 @@ function bindUI(): void {
   bindSliderHandle(el.viewSlider, el.sliderHandle);
 
   window.addEventListener('keydown', (e) => {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (e.isComposing || e.keyCode === 229) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
       return;
     }
     if (e.code === 'Space') {
@@ -946,8 +963,21 @@ function bindUI(): void {
 async function init(): Promise<void> {
   bindUI();
   renderAnnotationList([]);
+  const params = new URLSearchParams(window.location.search);
+  const queryDesign = params.get('design') ?? undefined;
+  const queryCompare = params.get('compare');
+  const querySplit = params.get('split');
+  if (queryCompare === 'single' || queryCompare === 'side' || queryCompare === 'slider') {
+    setCompareMode(queryCompare);
+  }
+  if (querySplit !== null) {
+    const splitVal = Number.parseFloat(querySplit);
+    if (Number.isFinite(splitVal)) {
+      setSliderSplit(el.viewSlider, el.sliderHandle, splitVal);
+    }
+  }
   try {
-    await refreshDesignList();
+    await refreshDesignList(queryDesign);
     await refreshFontsStatus();
     connectLiveReload();
   } catch (error) {

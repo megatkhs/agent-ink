@@ -71,7 +71,7 @@
             <div class="canvas-viewport" data-viewport-target="single">
               <div class="artboard" data-artboard="single">
                 <div id="svg-single-host" class="svg-host"></div>
-                <svg id="overlay-single" class="annotation-overlay" aria-hidden="true"></svg>
+                <svg id="overlay-single" class="annotation-overlay" preserveAspectRatio="none" aria-hidden="true"></svg>
                 <div id="highlight-single" class="highlight-box hidden"></div>
               </div>
             </div>
@@ -93,7 +93,7 @@
               <div class="canvas-viewport" data-viewport-target="side-after">
                 <div class="artboard" data-artboard="side-after">
                   <div id="svg-side-after-host" class="svg-host"></div>
-                  <svg id="overlay-side" class="annotation-overlay" aria-hidden="true"></svg>
+                  <svg id="overlay-side" class="annotation-overlay" preserveAspectRatio="none" aria-hidden="true"></svg>
                 </div>
               </div>
             </div>
@@ -101,13 +101,25 @@
 
           <!-- Slider Compare View -->
           <div id="view-slider" class="stage-view hidden" style="--split: 50%;">
-            <div class="canvas-viewport" data-viewport-target="slider">
-              <div class="artboard slider-artboard" data-artboard="slider">
-                <div id="svg-slider-after-host" class="svg-host"></div>
-                <div class="slider-before-clip">
+            <div class="slider-layer slider-layer-after">
+              <div class="canvas-viewport" data-viewport-target="slider">
+                <div class="artboard" data-artboard="slider-after">
+                  <div id="svg-slider-after-host" class="svg-host"></div>
+                </div>
+              </div>
+            </div>
+            <div class="slider-layer slider-layer-before">
+              <div class="canvas-viewport">
+                <div class="artboard" data-artboard="slider-before">
                   <div id="svg-slider-before-host" class="svg-host"></div>
                 </div>
-                <svg id="overlay-slider" class="annotation-overlay" aria-hidden="true"></svg>
+              </div>
+            </div>
+            <div class="slider-layer slider-layer-overlay">
+              <div class="canvas-viewport">
+                <div class="artboard" data-artboard="slider-overlay">
+                  <svg id="overlay-slider" class="annotation-overlay" preserveAspectRatio="none" aria-hidden="true"></svg>
+                </div>
               </div>
             </div>
             <div id="slider-handle" class="slider-handle" role="slider" aria-label="比較スライダー" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">

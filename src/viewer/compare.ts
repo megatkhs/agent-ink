@@ -29,6 +29,18 @@ export function scopeSvgIds(svgText: string, prefix: string): string {
   return scoped;
 }
 
+export function setSliderSplit(
+  sliderContainer: HTMLElement,
+  handle: HTMLElement,
+  percent: number,
+): number {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const rounded = Math.round(clamped * 10) / 10;
+  sliderContainer.style.setProperty('--split', `${rounded}%`);
+  handle.setAttribute('aria-valuenow', String(Math.round(rounded)));
+  return rounded;
+}
+
 export function bindSliderHandle(
   sliderContainer: HTMLElement,
   handle: HTMLElement,
@@ -42,10 +54,7 @@ export function bindSliderHandle(
       return;
     }
     const raw = ((clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.max(0, Math.min(100, raw));
-    const rounded = Math.round(clamped * 10) / 10;
-    sliderContainer.style.setProperty('--split', `${rounded}%`);
-    handle.setAttribute('aria-valuenow', String(Math.round(rounded)));
+    const rounded = setSliderSplit(sliderContainer, handle, raw);
     onSplitChange?.(rounded);
   };
 
@@ -83,14 +92,10 @@ export function bindSliderHandle(
   handle.addEventListener('keydown', (e) => {
     const current = Number.parseFloat(handle.getAttribute('aria-valuenow') ?? '50');
     if (e.key === 'ArrowLeft') {
-      const next = Math.max(0, current - 2);
-      sliderContainer.style.setProperty('--split', `${next}%`);
-      handle.setAttribute('aria-valuenow', String(next));
+      const next = setSliderSplit(sliderContainer, handle, current - 2);
       onSplitChange?.(next);
     } else if (e.key === 'ArrowRight') {
-      const next = Math.min(100, current + 2);
-      sliderContainer.style.setProperty('--split', `${next}%`);
-      handle.setAttribute('aria-valuenow', String(next));
+      const next = setSliderSplit(sliderContainer, handle, current + 2);
       onSplitChange?.(next);
     }
   });

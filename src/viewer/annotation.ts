@@ -8,6 +8,11 @@ import {
   type OverlappingLayerRef,
   type ViewBox,
 } from '../shared/types.ts';
+import {
+  clientPointToViewBox,
+  computeWheelZoomFactor,
+  elementRectToViewBoxBBox,
+} from '../shared/viewport-math.ts';
 import type { ViewportController } from './viewport.ts';
 
 export type AnnotationTool = 'view' | 'pen' | 'box' | 'pin';
@@ -43,54 +48,17 @@ function computePointsBBox(points: Array<[number, number, number]>, pad: number)
   };
 }
 
-function getElementBBoxInSvg(el: SVGGraphicsElement, rootSvg: SVGSVGElement): BBox | null {
-  let local: DOMRect;
-  try {
-    local = el.getBBox();
-  } catch {
-    return null;
-  }
-  if (local.width === 0 && local.height === 0) {
-    return null;
-  }
-
-  const rootCtm = rootSvg.getScreenCTM();
-  const elCtm = el.getScreenCTM();
-  if (!rootCtm || !elCtm) {
-    return null;
-  }
-
-  let matrix: DOMMatrix;
-  try {
-    matrix = rootCtm.inverse().multiply(elCtm);
-  } catch {
-    return null;
-  }
-
-  const corners = [
-    new DOMPoint(local.x, local.y).matrixTransform(matrix),
-    new DOMPoint(local.x + local.width, local.y).matrixTransform(matrix),
-    new DOMPoint(local.x, local.y + local.height).matrixTransform(matrix),
-    new DOMPoint(local.x + local.width, local.y + local.height).matrixTransform(matrix),
-  ];
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const pt of corners) {
-    if (pt.x < minX) minX = pt.x;
-    if (pt.y < minY) minY = pt.y;
-    if (pt.x > maxX) maxX = pt.x;
-    if (pt.y > maxY) maxY = pt.y;
-  }
-
-  return {
-    x: minX,
-    y: minY,
-    width: maxX - minX,
-    height: maxY - minY,
-  };
+function getElementBBoxInSvg(
+  el: SVGGraphicsElement,
+  rootSvg: SVGSVGElement,
+  viewBox: ViewBox,
+): BBox | null {
+  const rootBoxEl = rootSvg.closest('.artboard') ?? rootSvg;
+  return elementRectToViewBoxBBox(
+    el.getBoundingClientRect(),
+    rootBoxEl.getBoundingClientRect(),
+    viewBox,
+  );
 }
 
 function isLayerVisibleInDom(layerEl: SVGGElement): boolean {
@@ -107,7 +75,7 @@ export class AnnotationController {
   private readonly viewport: ViewportController;
   private readonly getOverlays: () => SVGSVGElement[];
   private readonly getActiveOverlay: () => SVGSVGElement;
-  private readonly getActiveContainer: () => HTMLElement;
+  private readonly getActiveContainer: (clientX?: number, clientY?: number) => HTMLElement;
   private readonly getActiveSourceSvg: () => SVGSVGElement | null;
   private readonly getViewBox: () => ViewBox;
   private readonly getLayers: () => LayerInfo[];
@@ -127,6 +95,7 @@ export class AnnotationController {
 
   // Active interaction state
   private activeTouches = new Map<number, TouchPoint>();
+  private isPinching = false;
   private lastPinchDistance = 0;
   private lastPinchCenter: TouchPoint | null = null;
   private panPointerId: number | null = null;
@@ -143,7 +112,7 @@ export class AnnotationController {
     viewport: ViewportController;
     getOverlays: () => SVGSVGElement[];
     getActiveOverlay: () => SVGSVGElement;
-    getActiveContainer: () => HTMLElement;
+    getActiveContainer: (clientX?: number, clientY?: number) => HTMLElement;
     getActiveSourceSvg: () => SVGSVGElement | null;
     getViewBox: () => ViewBox;
     getLayers: () => LayerInfo[];
@@ -246,8 +215,9 @@ export class AnnotationController {
     if (!target) {
       return;
     }
+    // Note 更新では DOM 再描画（onChange -> renderAnnotationList）を発生させず、
+    // 入力中の textarea のフォーカスと Windows / macOS / iPadOS IME 変換状態を保つ。
     target.note = note;
-    this.onChange(this.getItems());
   }
 
   deleteItem(id: string): void {
@@ -320,19 +290,8 @@ export class AnnotationController {
 
   private clientToViewBox(clientX: number, clientY: number): { x: number; y: number } | null {
     const overlay = this.getActiveOverlay();
-    const ctm = overlay.getScreenCTM();
-    if (!ctm) {
-      return null;
-    }
-    try {
-      const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-      return {
-        x: Math.round(pt.x * 10) / 10,
-        y: Math.round(pt.y * 10) / 10,
-      };
-    } catch {
-      return null;
-    }
+    const boxEl = overlay.parentElement ?? overlay;
+    return clientPointToViewBox(clientX, clientY, boxEl.getBoundingClientRect(), this.getViewBox());
   }
 
   private detectOverlaps(bbox: BBox): {
@@ -355,6 +314,7 @@ export class AnnotationController {
     const overlappingElements: string[] = [];
     const seenElements = new Set<string>();
 
+    const viewBox = this.getViewBox();
     // 手前（DOM 後ろ側）から順に判定
     for (let i = layerGroups.length - 1; i >= 0; i -= 1) {
       const layerEl = layerGroups[i];
@@ -377,7 +337,7 @@ export class AnnotationController {
         if (closestLayer && closestLayer !== layerEl) {
           continue;
         }
-        const elBox = getElementBBoxInSvg(el, rootSvg);
+        const elBox = getElementBBoxInSvg(el, rootSvg, viewBox);
         if (!elBox || !rectsIntersect(bbox, elBox)) {
           continue;
         }
@@ -439,8 +399,14 @@ export class AnnotationController {
 
       if (e.pointerType === 'touch') {
         this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try {
+          this.stage.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore capture failure on synthetic/cancelled pointers
+        }
         if (this.activeTouches.size >= 2) {
           // パームリジェクション / 2本指ピンチ優先
+          this.isPinching = true;
           this.cancelDraft();
           this.panPointerId = null;
           this.lastPanPoint = null;
@@ -450,6 +416,10 @@ export class AnnotationController {
             x: (pts[0].x + pts[1].x) / 2,
             y: (pts[0].y + pts[1].y) / 2,
           };
+          e.preventDefault();
+          return;
+        }
+        if (this.isPinching) {
           e.preventDefault();
           return;
         }
@@ -528,10 +498,19 @@ export class AnnotationController {
             this.viewport.panBy(center.x - this.lastPinchCenter.x, center.y - this.lastPinchCenter.y);
           }
           if (this.lastPinchDistance > 0 && distance > 0) {
-            this.viewport.zoomAt(distance / this.lastPinchDistance, center.x, center.y, this.getActiveContainer());
+            this.viewport.zoomAt(
+              distance / this.lastPinchDistance,
+              center.x,
+              center.y,
+              this.getActiveContainer(center.x, center.y),
+            );
           }
           this.lastPinchDistance = distance;
           this.lastPinchCenter = center;
+          e.preventDefault();
+          return;
+        }
+        if (this.isPinching) {
           e.preventDefault();
           return;
         }
@@ -573,6 +552,9 @@ export class AnnotationController {
         if (this.activeTouches.size < 2) {
           this.lastPinchDistance = 0;
           this.lastPinchCenter = null;
+        }
+        if (this.activeTouches.size === 0) {
+          this.isPinching = false;
         }
       }
 
@@ -651,11 +633,22 @@ export class AnnotationController {
           return;
         }
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-        this.viewport.zoomAt(factor, e.clientX, e.clientY, this.getActiveContainer());
+        const factor = computeWheelZoomFactor(e.deltaY, e.ctrlKey);
+        this.viewport.zoomAt(factor, e.clientX, e.clientY, this.getActiveContainer(e.clientX, e.clientY));
       },
       { passive: false },
     );
+
+    // iPadOS Safari でブラウザ標準ピンチズームが二重発動しないよう抑止
+    for (const evtName of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+      this.stage.addEventListener(
+        evtName,
+        (e) => {
+          e.preventDefault();
+        },
+        { passive: false },
+      );
+    }
 
     // iPad Safari でペン長押しメニューが出ないよう抑止
     this.stage.addEventListener('contextmenu', (e) => {

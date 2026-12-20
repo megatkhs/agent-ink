@@ -611,11 +611,23 @@ body {
 }
 
 /* Slider Compare */
-.slider-before-clip {
+.slider-layer {
   position: absolute;
   inset: 0;
-  clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+  overflow: hidden;
   pointer-events: none;
+}
+
+.slider-layer-after {
+  clip-path: inset(0 0 0 var(--split, 50%));
+}
+
+.slider-layer-before {
+  clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+}
+
+.slider-layer-overlay {
+  z-index: 4;
 }
 
 .slider-handle {
@@ -798,6 +810,9 @@ body {
   font-size: 12px;
   resize: vertical;
   outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
 }
 
 .summary-note-box textarea:focus,
